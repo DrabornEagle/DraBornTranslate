@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.22)
+project(draborn_whisper LANGUAGES C CXX)
+
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_STANDARD 17)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+add_subdirectory("${WHISPER_SOURCE}" whisper EXCLUDE_FROM_ALL)
+
+add_library(draborn_whisper SHARED whisper_bridge.cpp)
+target_compile_options(draborn_whisper PRIVATE -fvisibility=hidden)
+target_link_options(draborn_whisper PRIVATE -Wl,--exclude-libs,ALL)
+target_link_libraries(draborn_whisper PRIVATE whisper android log)

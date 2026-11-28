@@ -4,9 +4,13 @@ package com.draborneagle.draborntranslate
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +19,8 @@ import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.FrameLayout
@@ -38,42 +44,86 @@ class CaptureInboxActivity : Activity() {
     private lateinit var mode: TextView
     private lateinit var auto: Button
     private lateinit var access: Button
+    private lateinit var host: FrameLayout
+    private lateinit var gallery: LinearLayout
+    private lateinit var controls: LinearLayout
+    private val filters = mutableListOf<Button>()
+    private var filter = CaptureFilter.ALL
+    private var tiles = emptyList<CaptureTile>()
+    private var clip: CaptureClipScreen? = null
+    private var fullScreen = false
+    private var inForeground = false
+    private var returnOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var normalSystemUi = 0
+    private var normalBarsBehavior = 0
+    private var detailState: ClipStatus? = null
+    private var detailResult: ClipTranscript? = null
     private var refresh = 0
     private val mediaChanged = { reload() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val screen = stack()
-        pageRoot(screen, Palette.mint)
-        screen.addView(titleBar("PS App yakalamaları", Palette.mint))
-        val tools = stack().apply { setPadding(dp(16), dp(7), dp(16), dp(10)) }
-        screen.addView(tools)
-        tools.addBelow(featureHeader("Yakalama galerisi", "PS App’ten kaydettiğin fotoğraf ve klipler.",
-            R.drawable.ic_capture_album, Palette.mint))
-        val statusCard = stack().apply {
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = blend(0xFF173A3C.toInt(), 0xFF162737.toInt())
+        @Suppress("DEPRECATION")
+        normalSystemUi = window.decorView.systemUiVisibility
+        if (Build.VERSION.SDK_INT >= 30) {
+            normalBarsBehavior = window.insetsController?.systemBarsBehavior ?: WindowInsetsController.BEHAVIOR_DEFAULT
         }
-        mode = copy("", 15, Palette.white, true)
-        statusCard.addView(mode)
-        auto = press("Otomatik çeviri", Palette.mint) { toggleAutomatic() }
-        statusCard.addBelow(auto, 9)
-        access = press("Medya erişimini düzenle") { requestMedia(enable = false) }.apply { visibility = View.GONE }
-        statusCard.addBelow(access, 6)
-        tools.addBelow(statusCard, 8)
+        returnOrientation = savedInstanceState?.getInt("clipReturnOrientation", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+            ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        host = FrameLayout(this)
+        val screen = stack().also { gallery = it }
+        host.addView(screen, FrameLayout.LayoutParams(-1, -1))
+        pageRoot(host, Palette.purple)
+        screen.addView(titleBar("PS App yakalamaları", Palette.mint))
+        val tools = stack().apply { setPadding(dp(16), dp(6), dp(16), dp(5)) }
+        screen.addView(tools)
+        tools.addView(row().apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF214956.toInt(), 0xFF2A2D58.toInt(), 0xFF482A63.toInt())).apply {
+                cornerRadius = dp(23).toFloat()
+                setStroke(dp(1), 0xFF625180.toInt())
+            }
+            setPadding(dp(15), dp(10), dp(12), dp(10))
+            addView(stack().apply {
+                addView(copy("Yakalama galerisi", 22, Palette.white, true))
+                addBelow(copy("Fotoğraf ve klipleri Türkçe oku", 13, 0xFFD9D6F5.toInt()), 2)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(glyph(R.drawable.ic_capture_album, Palette.mint).apply {
+                background = blend(0xFF27515A.toInt(), 0xFF644286.toInt(), 14)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            }, LinearLayout.LayoutParams(dp(52), dp(49)))
+        })
+        val statusCard = stack().apply {
+            setPadding(dp(11), dp(6), dp(8), dp(6))
+            background = blend(0xFF183C42.toInt(), 0xFF25264C.toInt(), 17)
+        }
+        mode = copy("", 13, Palette.white, true)
+        auto = press("Aç", Palette.mint) { toggleAutomatic() }
+        statusCard.addView(row().apply {
+            addView(mode, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
+            addView(auto, LinearLayout.LayoutParams(-2, -2))
+        })
+        access = press("Fotoğraf ve video izni") { requestMedia(enable = false) }.apply { visibility = View.GONE }
+        statusCard.addBelow(access, 4)
+        tools.addBelow(statusCard, 7)
 
         tools.addBelow(row().apply {
-            addView(press("PS App’i aç") { launchPlayStation() },
-                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(5) })
-            addView(press("Dosya seç") { chooseCapture() }, LinearLayout.LayoutParams(0, -2, 1f))
-        }, 9)
+            addView(press("PS App’i aç", Palette.peach) { launchPlayStation() },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(7) })
+            addView(press("Dosya seç", Palette.purple) { chooseCapture() }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, 7)
 
-        val gridHeading = row().apply {
-            setPadding(dp(16), dp(3), dp(16), dp(7))
-            addView(copy("Son yakalamalar", 17, Palette.white, true).apply { isAccessibilityHeading = true },
-                LinearLayout.LayoutParams(0, -2, 1f))
+        controls = row().apply {
+            setPadding(dp(16), dp(2), dp(16), dp(6))
+            CaptureFilter.entries.forEachIndexed { index, kind ->
+                val button = press(kind.label) { setFilter(kind) }.apply { textSize = 13f }
+                filters += button
+                addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index < CaptureFilter.entries.lastIndex) marginEnd = dp(6)
+                })
+            }
         }
-        screen.addBelow(gridHeading)
+        screen.addView(controls)
         val gridArea = FrameLayout(this)
         screen.addView(gridArea, LinearLayout.LayoutParams(-1, 0, 1f))
         empty = copy("Yakalamalar yükleniyor…").apply {
@@ -97,6 +147,17 @@ class CaptureInboxActivity : Activity() {
             }
         }
         gridArea.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        filter = savedInstanceState?.getString("captureFilter")
+            ?.let { value -> CaptureFilter.entries.firstOrNull { it.name == value } } ?: CaptureFilter.ALL
+        setFilter(filter)
+        savedInstanceState?.getString("clipUri")?.let { value ->
+            val item = SavedCapture(Uri.parse(value), savedInstanceState.getString("clipName") ?: "Klip", true,
+                savedInstanceState.getLong("clipModified"), savedInstanceState.getLong("clipSize"),
+                savedInstanceState.getLong("clipAdded"), savedInstanceState.getLong("clipDuration"))
+            presentClip(item, ClipPlaybackState(savedInstanceState.getBoolean("clipFullScreen"),
+                savedInstanceState.getInt("clipPosition"), savedInstanceState.getBoolean("clipPlaying"),
+                savedInstanceState.getInt("clipLanguage")))
+        }
     }
 
     override fun onStart() {
@@ -106,6 +167,8 @@ class CaptureInboxActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        inForeground = true
+        clip?.resume()
         CaptureInbox.watch(this)
         CaptureInbox.enqueue(this)
         reload()
@@ -116,23 +179,60 @@ class CaptureInboxActivity : Activity() {
         super.onStop()
     }
 
+    override fun onPause() {
+        inForeground = false
+        clip?.pause()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && fullScreen) setClipSystemBars(true)
+    }
+
     private fun reload() {
         if (isDestroyed || isFinishing) return
+        val selected = clip
+        if (selected != null) {
+            val state = CaptureClipStore.status(this, selected.capture)
+            if (state != detailState) {
+                if (detailState?.revision != state.revision) detailResult = null
+                detailState = state
+                if (!state.working) {
+                    disk.execute {
+                        val result = CaptureClipStore.read(this, selected.capture)
+                        runOnUiThread {
+                            if (clip !== selected || detailState != state) return@runOnUiThread
+                            detailResult = result
+                            selected.update(state, result)
+                        }
+                    }
+                }
+                selected.update(state, detailResult)
+            }
+            return
+        }
         val enabled = CaptureInbox.enabled(this)
         val readable = CaptureInbox.canRead(this)
         val full = CaptureInbox.fullAccess(this)
         mode.text = when {
-            !readable -> "Yakalamalar için medya erişimi gerekiyor."
-            !full -> "Seçili fotoğraflara erişiliyor. Yeni yakalamalar için tam erişim ver."
-            enabled -> "Otomatik çeviri açık"
+            !readable -> "Otomatik çeviri için medya izni gerekli"
+            !full -> "Yeni klipler için tam medya izni gerekli"
+            enabled -> "Otomatik çeviri açık\nFotoğraf ve klipler"
             else -> "Otomatik çeviri kapalı"
         }
-        auto.text = if (enabled && readable) "Otomatik çeviriyi durdur" else "Otomatik çeviriyi aç"
+        auto.text = if (enabled && readable) "Durdur" else "Aç"
+        auto.contentDescription = if (enabled && readable) "Otomatik çeviriyi durdur" else "Otomatik çeviriyi aç"
         access.visibility = if (!full) View.VISIBLE else View.GONE
         val request = ++refresh
         disk.execute {
             val current = CaptureInbox.processing
             val rows = CaptureInbox.items(this).map { capture ->
+                if (capture.video) {
+                    val state = CaptureClipStore.status(this, capture)
+                    return@map CaptureTile(capture, state.label(enabled), state.stage == ClipStage.READY,
+                        state.working, state.progress)
+                }
                 val result = CaptureInbox.cached(this, capture)
                 val count = result?.count { it.turkish != null } ?: 0
                 val caption = when {
@@ -142,15 +242,41 @@ class CaptureInboxActivity : Activity() {
                     result != null -> "Metin okundu"
                     else -> if (enabled) "Sırada" else "Çevirmek için aç"
                 }
-                CaptureTile(capture, caption)
+                CaptureTile(capture, caption, count > 0, current == capture.key)
             }
             runOnUiThread {
                 if (isDestroyed || request != refresh) return@runOnUiThread
-                empty.text = if (readable) "Yeni yakalama bekleniyor. PS App’te yakalamayı aç ve İndir’e dokun."
-                else "Medya izni ver veya PS App’te Paylaş → DraBornTranslate’i seç."
-                adapter.submit(rows)
+                tiles = rows
+                showFiltered(readable)
             }
         }
+    }
+
+    private fun setFilter(value: CaptureFilter) {
+        filter = value
+        filters.forEachIndexed { index, button ->
+            val selected = index == value.ordinal
+            button.isSelected = selected
+            val accent = when (index) {
+                CaptureFilter.CLIPS.ordinal -> Palette.purple
+                CaptureFilter.PICTURES.ordinal -> Palette.peach
+                else -> Palette.mint
+            }
+            button.setTextColor(if (selected) Palette.background else Palette.white)
+            button.background = RippleDrawable(ColorStateList.valueOf(0x3376E4FF),
+                filled(if (selected) accent else 0xFF1C233D.toInt(), 13, if (selected) null else Palette.border), null)
+        }
+        showFiltered(CaptureInbox.canRead(this))
+    }
+
+    private fun showFiltered(readable: Boolean) {
+        empty.text = if (!readable) "Galeri için medya izni ver veya Dosya seç’e dokun."
+            else when (filter) {
+                CaptureFilter.ALL -> "PS App’te bir yakalamayı açıp İndir’e dokun."
+                CaptureFilter.CLIPS -> "Henüz klip yok. PS App’ten bir klip indir."
+                CaptureFilter.PICTURES -> "Henüz kaydedilmiş fotoğraf yok."
+            }
+        adapter.submit(tiles.filter { filter == CaptureFilter.ALL || it.capture.video == (filter == CaptureFilter.CLIPS) })
     }
 
     private fun toggleAutomatic() {
@@ -203,13 +329,107 @@ class CaptureInboxActivity : Activity() {
         if (code != PICK_CAPTURE || result != RESULT_OK) return
         val uri = data?.data ?: return
         val video = contentResolver.getType(uri)?.startsWith("video/") == true
+        if (video) runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         open(SavedCapture(uri, if (video) "Seçilen klip" else "Seçilen görüntü", video, 0, 0))
     }
 
-    private fun open(item: SavedCapture) = startActivity(captureIntent(item))
+    private fun open(item: SavedCapture) {
+        if (!item.video) {
+            startActivity(captureIntent(item))
+            return
+        }
+        presentClip(item, ClipPlaybackState())
+    }
+
+    private fun presentClip(item: SavedCapture, state: ClipPlaybackState) {
+        clip?.let { previous ->
+            previous.close()
+            host.removeView(previous.root)
+        }
+        val screen = CaptureClipScreen(this, item, state, ::closeClip, ::enterFullScreen) { atMs ->
+            startActivity(captureIntent(item).putExtra("captureFrameAtMs", atMs))
+        }
+        clip = screen
+        detailState = null
+        detailResult = null
+        gallery.visibility = View.GONE
+        host.addView(screen.root, FrameLayout.LayoutParams(-1, -1))
+        if (inForeground) screen.resume()
+        if (state.fullScreen != fullScreen) {
+            fullScreen = state.fullScreen
+            setClipSystemBars(fullScreen)
+            val orientation = if (fullScreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else returnOrientation
+            if (requestedOrientation != orientation) requestedOrientation = orientation
+        }
+        if (CaptureClipStore.status(this, item).stage == ClipStage.IDLE) CaptureClipStore.request(this, item)
+        reload()
+    }
+
+    private fun enterFullScreen() {
+        val screen = clip ?: return
+        if (fullScreen) return
+        returnOrientation = requestedOrientation
+        presentClip(screen.capture, screen.snapshot().copy(fullScreen = true))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setClipSystemBars(hidden: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val controller = window.insetsController ?: return
+            if (hidden) {
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsets.Type.systemBars())
+            } else {
+                controller.show(WindowInsets.Type.systemBars())
+                controller.systemBarsBehavior = normalBarsBehavior
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (hidden) normalSystemUi or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else normalSystemUi
+        }
+    }
+
+    private fun closeClip() {
+        val screen = clip ?: return
+        if (fullScreen) {
+            presentClip(screen.capture, screen.snapshot().copy(fullScreen = false))
+            return
+        }
+        screen.close()
+        host.removeView(screen.root)
+        clip = null
+        gallery.visibility = View.VISIBLE
+        reload()
+    }
+
+    @Deprecated("Android navigation callback")
+    override fun onBackPressed() {
+        if (clip != null) closeClip() else super.onBackPressed()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("captureFilter", filter.name)
+        clip?.let { screen ->
+            val it = screen.capture
+            outState.putString("clipUri", it.uri.toString())
+            outState.putString("clipName", it.name)
+            outState.putLong("clipModified", it.modified)
+            outState.putLong("clipSize", it.size)
+            outState.putLong("clipAdded", it.added)
+            outState.putLong("clipDuration", it.durationMs)
+            val state = screen.snapshot()
+            outState.putBoolean("clipFullScreen", state.fullScreen)
+            outState.putInt("clipPosition", state.position)
+            outState.putBoolean("clipPlaying", state.playing)
+            outState.putInt("clipLanguage", state.language)
+            outState.putInt("clipReturnOrientation", returnOrientation)
+        }
+    }
 
     override fun onDestroy() {
         refresh++
+        clip?.close()
         disk.shutdownNow()
         thumbnails.shutdownNow()
         images.evictAll()
@@ -238,7 +458,12 @@ class CaptureInboxActivity : Activity() {
         }
     }
 
-    private data class CaptureTile(val capture: SavedCapture, val status: String)
+    private enum class CaptureFilter(val label: String) { ALL("Tümü"), CLIPS("Klipler"), PICTURES("Fotoğraflar") }
+
+    private data class CaptureTile(
+        val capture: SavedCapture, val status: String, val ready: Boolean,
+        val processing: Boolean, val percent: Int = 0,
+    )
 
     private inner class CapturesAdapter : BaseAdapter() {
         private var tiles = emptyList<CaptureTile>()
@@ -267,6 +492,7 @@ class CaptureInboxActivity : Activity() {
         private val type = copy("", 11, Palette.white, true)
         private val timestamp = copy("", 13, Palette.white, true)
         private val state = copy("", 12)
+        private val progress = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
 
         init {
             orientation = VERTICAL
@@ -293,6 +519,7 @@ class CaptureInboxActivity : Activity() {
                 setPadding(dp(9), dp(8), dp(9), dp(9))
                 addView(timestamp)
                 addBelow(state, 2)
+                addBelow(progress, 3)
             }, LayoutParams(-1, -2))
         }
 
@@ -305,8 +532,13 @@ class CaptureInboxActivity : Activity() {
             type.text = kind
             timestamp.text = captureDate(data.added)
             state.text = item.status
-            state.setTextColor(if (item.status.endsWith("çeviri")) Palette.mint else Palette.quiet)
-            background = filled(Palette.surface, 15, if (newest) Palette.mint else Palette.border)
+            val accent = if (data.video) Palette.purple else Palette.mint
+            type.setTextColor(accent)
+            state.setTextColor(if (item.ready || item.processing) accent else Palette.quiet)
+            progress.visibility = if (data.video && item.processing) View.VISIBLE else View.GONE
+            progress.progressTintList = ColorStateList.valueOf(accent)
+            progress.progress = item.percent
+            background = blend(if (data.video) 0xFF2C244B.toInt() else 0xFF203447.toInt(), Palette.surface, 15)
             contentDescription = "$kind · ${timestamp.text} · ${state.text}"
             tag = "capture:${data.uri}"
             thumbnail(data, image)

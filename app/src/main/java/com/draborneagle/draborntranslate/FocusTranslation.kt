@@ -6,9 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
 import com.gametranslator.gametranslator_mobile.core.TextMatch
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlin.math.roundToInt
 
 internal data class FocusRegion(val left: Float, val top: Float, val right: Float, val bottom: Float) {
@@ -38,7 +35,7 @@ internal data class FocusRegion(val left: Float, val top: Float, val right: Floa
 internal data class FocusText(val box: Rect, val source: String, val turkish: String?, val background: Int)
 
 internal class FocusTranslator(context: Context) : AutoCloseable {
-    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private val recognizer = FocusOcr()
     private val translator = GameTranslatorEngine(context)
     private val cache = object : LinkedHashMap<String, String>(48, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 48
@@ -46,36 +43,15 @@ internal class FocusTranslator(context: Context) : AutoCloseable {
     private var closed = false
 
     fun read(frame: Bitmap, region: FocusRegion, done: (List<FocusText>?) -> Unit) {
-        val crop = region.pixels(frame.width, frame.height)
-        val cropBitmap = Bitmap.createBitmap(frame, crop.left, crop.top, crop.width(), crop.height())
-            .let { if (it === frame) checkNotNull(it.copy(Bitmap.Config.ARGB_8888, false)) else it }
-        val factor = if (maxOf(cropBitmap.width, cropBitmap.height) < 1100) 2 else 1
-        val input = if (factor == 1) cropBitmap else Bitmap.createScaledBitmap(
-            cropBitmap, cropBitmap.width * factor, cropBitmap.height * factor, true,
-        )
-        recognizer.process(InputImage.fromBitmap(input, 0)).addOnCompleteListener { task ->
-            try {
-                if (closed) return@addOnCompleteListener
-                if (!task.isSuccessful) {
-                    done(null)
-                    return@addOnCompleteListener
-                }
-                val candidates = task.result.textBlocks.mapNotNull { block ->
-                    val raw = block.boundingBox ?: return@mapNotNull null
-                    val source = block.lines.joinToString(" ") { it.text.trim() }.take(500)
-                    if (source.count(Char::isLetter) < 2 || raw.height() < 6 * factor) return@mapNotNull null
-                    val box = Rect(crop.left + raw.left / factor, crop.top + raw.top / factor,
-                        crop.left + raw.right / factor, crop.top + raw.bottom / factor)
-                    if (!box.intersect(crop) || box.width() <= 1 || box.height() <= 1) return@mapNotNull null
-                    val sampleX = (raw.left - 4 * factor).coerceIn(0, input.width - 1)
-                    val sampleY = (raw.top - 4 * factor).coerceIn(0, input.height - 1)
-                    FocusText(box, source, null, input.getPixel(sampleX, sampleY))
-                }.sortedWith(compareBy({ it.box.top / 12 }, { it.box.left })).take(32)
-                translate(candidates, 0, mutableListOf(), done)
-            } finally {
-                if (input !== cropBitmap) input.recycle()
-                cropBitmap.recycle()
-            }
+        val task = runCatching { recognizer.read(frame, region) }.getOrNull()
+        if (task == null) {
+            if (!closed) done(null)
+            return
+        }
+        task.addOnCompleteListener { reading ->
+            if (closed) return@addOnCompleteListener
+            if (!reading.isSuccessful) done(null)
+            else translate(reading.result, 0, mutableListOf(), done)
         }
     }
 

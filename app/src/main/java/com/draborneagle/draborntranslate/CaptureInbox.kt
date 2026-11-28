@@ -24,6 +24,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.BaseColumns
@@ -45,8 +46,10 @@ internal data class SavedCapture(
     val added: Long = modified,
     val durationMs: Long = 0,
 ) {
-    val key: String get() = MessageDigest.getInstance("SHA-256")
-        .digest("$uri:$modified:$size".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+    val key: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        MessageDigest.getInstance("SHA-256").digest("$uri:$modified:$size".toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
 }
 
 internal data class CaptureFrame(val bitmap: Bitmap, val durationMs: Long = 0L, val timeMs: Long = 0L)
@@ -188,9 +191,10 @@ internal object CaptureInbox {
         val matchName = if (video) "%-master_playlist.%" else "%-screenshotUrl.%"
         val args = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "($path LIKE ? OR $path LIKE ? OR ($path LIKE ? AND $name LIKE ?)) AND $sizeColumn > 0 AND ${MediaStore.MediaColumns.IS_PENDING} = 0")
+                "($path LIKE ? OR $path LIKE ? OR $path LIKE ? OR $path LIKE ? OR ($path LIKE ? AND $name LIKE ?)) " +
+                    "AND $sizeColumn > 0 AND ${MediaStore.MediaColumns.IS_PENDING} = 0")
             putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf("%/PS App/%", "%/PlayStation App/%", "Download/%", matchName))
+                arrayOf("PS App/%", "%/PS App/%", "PlayStation App/%", "%/PlayStation App/%", "Download/%", matchName))
             putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "$added DESC, $id DESC")
             putInt(ContentResolver.QUERY_ARG_LIMIT, MAX_RECENT)
         }
@@ -222,7 +226,8 @@ internal object CaptureInbox {
         return MediaMetadataRetriever().use { video ->
             video.setDataSource(context, capture.uri)
             val duration = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            val time = (atMs ?: duration / 2).coerceIn(0L, (duration - 1).coerceAtLeast(0L))
+            val requested = requestedClipFrame(context)
+            val time = (atMs ?: requested ?: duration / 2).coerceIn(0L, (duration - 1).coerceAtLeast(0L))
             val width = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1920
             val height = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1080
             val (w, h) = dimensions(width, height)
@@ -237,7 +242,11 @@ internal object CaptureInbox {
         return (width * scale).roundToInt().coerceAtLeast(1) to (height * scale).roundToInt().coerceAtLeast(1)
     }
 
+    private fun requestedClipFrame(context: Context): Long? =
+        (context as? FocusActivity)?.intent?.getLongExtra("captureFrameAtMs", -1L)?.takeIf { it >= 0 }
+
     fun cached(context: Context, capture: SavedCapture): List<FocusText>? = runCatching {
+        if (capture.video && requestedClipFrame(context) != null) return null
         val array = JSONArray(file(context, capture).readFully().toString(Charsets.UTF_8))
         (0 until array.length()).map { index ->
             val row = array.getJSONObject(index)
@@ -288,6 +297,9 @@ class CaptureInboxJob : JobService() {
     private var completed = 0
     private var scanAgain = false
     private var rearmMedia = false
+    private var clipCancellation: CancellationSignal? = null
+    private var moreWork = false
+    private var madeProgress = false
 
     override fun onStartJob(params: JobParameters): Boolean {
         if (!CaptureInbox.enabled(this) || !CaptureInbox.canRead(this)) return false
@@ -304,10 +316,19 @@ class CaptureInboxJob : JobService() {
         active = params
         completed = 0
         scanAgain = false
+        moreWork = false
+        madeProgress = false
         translator = FocusTranslator(this)
         disk.execute {
-            val work = CaptureInbox.items(this).filter { CaptureInbox.cached(this, it) == null }.take(6)
-            main.post { next(params, work.iterator()) }
+            val files = CaptureInbox.items(this)
+            val pictures = files.filter { !it.video && CaptureInbox.cached(this, it) == null }
+            val clips = files.filter { it.video && CaptureClipStore.eligible(this, it) }
+            val work = pictures.take(2) + clips.take(1) + pictures.drop(2).take(3)
+            main.post {
+                if (active !== params) return@post
+                moreWork = pictures.size > 5 || clips.size > 1
+                next(params, work.iterator())
+            }
         }
         return true
     }
@@ -321,7 +342,7 @@ class CaptureInboxJob : JobService() {
             active = null
             CaptureInbox.markProcessing(null)
             jobFinished(params, false)
-            val again = scanAgain
+            val again = scanAgain || (moreWork && madeProgress)
             val rearm = rearmMedia
             scanAgain = false
             rearmMedia = false
@@ -334,6 +355,21 @@ class CaptureInboxJob : JobService() {
         }
         val capture = files.next()
         CaptureInbox.markProcessing(capture.key)
+        if (capture.video) {
+            val cancel = CancellationSignal()
+            clipCancellation = cancel
+            disk.execute {
+                val translated = CaptureClipStore.run(this, capture, cancel)
+                main.post {
+                    if (active !== params) return@post
+                    clipCancellation = null
+                    if (translated) completed++
+                    madeProgress = true
+                    next(params, files)
+                }
+            }
+            return
+        }
         disk.execute {
             val frame = runCatching { CaptureInbox.load(this, capture) }.getOrNull()
             main.post {
@@ -349,7 +385,10 @@ class CaptureInboxJob : JobService() {
                             disk.execute {
                                 val saved = lines != null && runCatching { CaptureInbox.save(this, capture, lines) }.isSuccess
                                 main.post {
-                                    if (active === params && saved && lines.orEmpty().any { it.turkish != null }) completed++
+                                    if (active === params && saved) {
+                                        madeProgress = true
+                                        if (lines.orEmpty().any { it.turkish != null }) completed++
+                                    }
                                     next(params, files)
                                 }
                             }
@@ -375,6 +414,8 @@ class CaptureInboxJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         if (active === params) {
             active = null
+            clipCancellation?.cancel()
+            clipCancellation = null
             translator?.close()
             translator = null
             CaptureInbox.markProcessing(null)
@@ -389,6 +430,7 @@ class CaptureInboxJob : JobService() {
 
     override fun onDestroy() {
         active = null
+        clipCancellation?.cancel()
         CaptureInbox.markProcessing(null)
         translator?.close()
         disk.shutdownNow()
