@@ -1,10 +1,10 @@
-# DraBornTranslate v0.7.16
+# DraBornTranslate v0.7.17
 
 **Android 10+ · ARM64 · Android sürüm kodu 34**
 
-[İmzalı APK ve sürüm notları](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.16)
+[İmzalı APK ve sürüm notları](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.17)
 
-v0.7.16 imzalı APK’yı indir ve mevcut kurulumun üzerine yükle. İlk kurulumda **Oyun paketleri → GTA 6 altyazı paketini indir** yolunu kullan. Paket cihaza kaydedilir. Pakete uyan satırlar yerel tablodan, diğer metinler telefondaki Töz-Çevir modelinden alınır.
+v0.7.17 imzalı APK’yı indir ve mevcut kurulumun üzerine yükle. İlk kurulumda **Oyun paketleri → GTA 6 altyazı paketini indir** yolunu kullan. Paket cihaza kaydedilir. Pakete uyan satırlar yerel tablodan, diğer metinler telefondaki Töz-Çevir modelinden alınır.
 
 ## PS5 ve TV
 
@@ -66,11 +66,15 @@ PS App’te **Kütüphane → Yakalamalar** bölümüne geç. Brief’in birden 
 
 PS5’in otomatik yüklemesi yakalamaları PS App’e getirir. Telefona kaydetmek için PlayStation App’te **İndir** veya **Paylaş** kullanılır. İndirilmiş dosyaların arka planda işlenme zamanını Android pil ve arka plan ayarları belirler. [PlayStation yakalama rehberi](https://www.playstation.com/tr-tr/support/games/ps5-game-captures-ps-app/)
 
-Klip açılınca **Alanları seç** ile altyazı, görev veya telefon bölgelerini seçebilirsin. Görev ve telefon yazıları videonun üzerinde çevrilir. **Altyazı ayarları** alt bant için boyut ve renk seçimini kaydeder. Yatay tam ekran için videoya dokun.
+Klip açılınca **Alanları seç** ile altyazı, görev veya telefon bölgelerini seçebilirsin. **Altyazı + Lens** menüsünden **Yalnızca altyazı**, **Yalnızca Lens** veya **Çeviri kapalı** seçilebilir. Yalnızca Lens, konumu kaydedilen oyun altyazısını da ekrandaki özgün yerine yerleştirir.
+
+**Altyazı ayarları** bölümünde yazı boyutu ve renklerini, arka plan rengini ve saydamlığını ayarla. **Videoda sürükleyerek taşı** ile altyazının konumunu değiştir. Yatay tam ekran için videoya dokun.
+
+Galeride **Seç** düğmesine dokun veya bir yakalamaya uzun bas. Fotoğraf ve klipleri işaretledikten sonra **Sil** ile devam et. Android 11 ve üzeri seçilenleri sistem onayıyla çöp kutusuna taşır. Android 10, kalıcı silme için onay ister.
 
 ## Kaynak koddan derleme
 
-[v0.7.16 Android derlemesi ve klip çevirisi kaynakları](../releases/v0.7.16/README.md)
+[v0.7.17 Android derlemesi ve klip çevirisi kaynakları](../releases/v0.7.17/README.md)
 
 Depodaki Android uygulama modülünün derlemesi için Flutter 3.50.1, Android SDK 36, Build Tools 35.0.0 ve 36.0.0, NDK 28.2.13676358, CMake 3.22.1, JDK 17 ve `protoc` gerekir. CMake’e verilen Python yorumlayıcısında `protobuf` ve `grpcio-tools` kurulu olmalıdır.
 

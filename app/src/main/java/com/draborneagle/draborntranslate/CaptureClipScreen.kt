@@ -10,7 +10,9 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
@@ -53,17 +55,19 @@ internal class CaptureClipScreen(
     private val transcript = ListView(activity)
     private val rows = CueRows()
     private val language = activity.press("Türkçe ▾") { chooseLanguage() }
+    private val displaySelector = activity.press("Altyazı + Lens ▾") { chooseDisplayMode() }
     private val handler = Handler(Looper.getMainLooper())
     private var appearance = ClipSubtitleAppearance.load(activity)
+    private var displayMode = ClipDisplayMode.load(activity)
     private var cues = emptyList<ClipText>()
     private var translatedCues = emptyList<ClipText>()
-    private var screenCues = emptyList<ClipText>()
+    private var opticalCues = emptyList<ClipText>()
     private var lensLines = emptyList<FocusText>()
     private var lensWidth = 0
     private var lensHeight = 0
 
     private enum class Language(val label: String) {
-        TURKISH("Türkçe"), SOURCE("Orijinal"), BOTH("Çift dil"), OFF("Altyazı kapalı"),
+        TURKISH("Türkçe"), SOURCE("Orijinal"), BOTH("Çift dil"),
     }
     private var mode = Language.entries.getOrElse(initial.language) { Language.TURKISH }
     private var dragging = false
@@ -79,7 +83,14 @@ internal class CaptureClipScreen(
     private var fullTop: View? = null
     private var fullBottom: View? = null
     private var fullControls = true
-    private val hideControls = Runnable { if (video.isPlaying && !dragging && appearanceDialog?.isShowing != true) setFullControls(false) }
+    private var placingSubtitle = false
+    private var subtitleDrag: SubtitleDrag? = null
+    private var movedSubtitle: ClipSubtitlePosition? = null
+    private val touchSlop = ViewConfiguration.get(activity).scaledTouchSlop
+    private val hideControls = Runnable {
+        if (video.isPlaying && !dragging && subtitleDrag == null && !placingSubtitle &&
+            appearanceDialog?.isShowing != true) setFullControls(false)
+    }
     private val tick = object : Runnable {
         override fun run() {
             if (!open || !foreground) return
@@ -100,25 +111,27 @@ internal class CaptureClipScreen(
                 gravity = Gravity.CENTER
                 maxLines = 4
                 ellipsize = TextUtils.TruncateAt.END
-                background = activity.filled(0xdd0c1224.toInt(), 10)
                 setPadding(activity.dp(10), activity.dp(6), activity.dp(10), activity.dp(6))
                 visibility = View.GONE
-            }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
-                marginStart = activity.dp(9)
-                marginEnd = activity.dp(9)
-                bottomMargin = activity.dp(8)
-            })
+            }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
             contentDescription = if (initial.fullScreen) "Klip. Oynatma kontrolleri" else "Klip. Yatay tam ekran aç"
             setOnClickListener {
-                if (initial.fullScreen) {
+                if (placingSubtitle) {
+                    placingSubtitle = false
+                    updatePlayback()
+                } else if (initial.fullScreen) {
                     setFullControls(!fullControls)
                     scheduleControls()
                 } else enterFullScreen()
             }
         }
+        subtitle.setOnClickListener { player.performClick() }
+        subtitle.setOnTouchListener { _, event -> moveSubtitle(event) }
+        subtitle.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionSubtitle() }
         if (initial.fullScreen) fullScreen(player, back) else detail(player, back, openFrame)
         connectPlayer()
         languageText()
+        displayText()
         update(CaptureClipStore.status(activity, capture), null)
     }
 
@@ -146,7 +159,10 @@ internal class CaptureClipScreen(
         root.addBelow(activity.stack().apply {
             background = activity.blend(0xff203a48.toInt(), 0xff242047.toInt(), 18)
             setPadding(activity.dp(13), activity.dp(8), activity.dp(13), activity.dp(8))
-            addView(status)
+            addView(activity.row().apply {
+                addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(displaySelector, LinearLayout.LayoutParams(-2, -2).apply { marginStart = activity.dp(6) })
+            })
             addBelow(bar.apply { progressTintList = ColorStateList.valueOf(Palette.mint) }, 4)
             addBelow(details, 3)
             addBelow(retry, 6)
@@ -174,6 +190,7 @@ internal class CaptureClipScreen(
             addView(activity.backButton(Palette.blue, "Tam ekrandan çık", back),
                 LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)))
             addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(displaySelector, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = activity.dp(8) })
             addView(language, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = activity.dp(8) })
             addView(activity.press("Altyazı ayarları") { editAppearance() }, LinearLayout.LayoutParams(-2, -2))
         }.also { player.addView(it, FrameLayout.LayoutParams(-1, -2, Gravity.TOP)) }
@@ -245,7 +262,12 @@ internal class CaptureClipScreen(
             }
             true
         }
-        video.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if (open) updateLens(playbackPosition().toLong()) }
+        video.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (open) {
+                positionSubtitle()
+                updateLens(playbackPosition().toLong())
+            }
+        }
         video.setVideoURI(capture.uri)
     }
 
@@ -286,7 +308,7 @@ internal class CaptureClipScreen(
     private fun setCues(next: List<ClipText>) {
         cues = next
         translatedCues = next.filter { !it.turkish.isNullOrBlank() }
-        screenCues = translatedCues.filter { it.origin == ClipOrigin.SCREEN && it.anchors.isNotEmpty() }
+        opticalCues = translatedCues.filter { it.origin != ClipOrigin.AUDIO && it.anchors.isNotEmpty() }
         rows.notifyDataSetChanged()
     }
 
@@ -302,10 +324,20 @@ internal class CaptureClipScreen(
     private fun editAppearance() {
         if (appearanceDialog?.isShowing == true) return
         handler.removeCallbacks(hideControls)
-        appearanceDialog = activity.showClipAppearance(appearance, subtitle.text.toString()) { updated ->
-            appearance = updated
-            appearance.style(subtitle)
-        }.also { it.setOnDismissListener { scheduleControls() } }
+        appearanceDialog = activity.showClipAppearance(appearance, subtitle.text.toString(),
+            changed = { updated ->
+                appearance = updated
+                appearance.style(subtitle)
+                positionSubtitle()
+            },
+            move = {
+                placingSubtitle = true
+                wantsPlayback = false
+                video.pause()
+                handler.removeCallbacks(hideControls)
+                updatePlayback()
+            },
+        ).also { it.setOnDismissListener { scheduleControls() } }
     }
 
     private fun languageText() {
@@ -334,6 +366,33 @@ internal class CaptureClipScreen(
         }
     }
 
+    private fun displayText() {
+        displaySelector.text = "${displayMode.label} ▾"
+        displaySelector.contentDescription = "Çeviri gösterimi. ${displayMode.label}"
+    }
+
+    private fun chooseDisplayMode() {
+        handler.removeCallbacks(hideControls)
+        PopupMenu(activity, displaySelector).apply {
+            ClipDisplayMode.entries.forEachIndexed { index, choice ->
+                menu.add(0, index, index, choice.label).apply {
+                    isCheckable = true
+                    isChecked = choice == displayMode
+                }
+            }
+            setOnMenuItemClickListener {
+                displayMode = ClipDisplayMode.entries[it.itemId]
+                displayMode.save(activity)
+                placingSubtitle = false
+                displayText()
+                updatePlayback()
+                true
+            }
+            setOnDismissListener { scheduleControls() }
+            show()
+        }
+    }
+
     private fun setFullControls(visible: Boolean) {
         if (!initial.fullScreen) return
         fullControls = visible
@@ -343,13 +402,70 @@ internal class CaptureClipScreen(
     }
 
     private fun positionSubtitle() {
-        val params = subtitle.layoutParams as? FrameLayout.LayoutParams ?: return
-        val controlsHeight = fullBottom?.height?.takeIf { it > 0 } ?: activity.dp(60)
-        val margin = activity.dp(8) + if (initial.fullScreen && fullControls) controlsHeight else 0
-        if (params.bottomMargin != margin) {
-            params.bottomMargin = margin
-            subtitle.layoutParams = params
+        val bounds = subtitleBounds() ?: return
+        val width = bounds.width()
+        if (subtitle.maxWidth != width) subtitle.maxWidth = width
+        val selected = movedSubtitle ?: appearance.position
+        subtitle.translationX = bounds.left + (width - subtitle.width).coerceAtLeast(0) * selected.x
+        subtitle.translationY = bounds.top + (bounds.height() - subtitle.height).coerceAtLeast(0) * selected.y
+    }
+
+    private fun subtitleBounds(): Rect? {
+        if (video.width <= 0 || video.height <= 0) return null
+        val padding = activity.dp(8)
+        val bounds = Rect(video.left + padding, video.top + padding, video.right - padding, video.bottom - padding)
+        if (initial.fullScreen && fullControls) {
+            val bottom = fullBottom?.top?.takeIf { it > 0 }
+            val top = fullTop?.bottom?.takeIf { it > 0 }
+            if (bottom != null) bounds.bottom = minOf(bounds.bottom, bottom - padding)
+            if (top != null) bounds.top = maxOf(bounds.top, top + padding)
         }
+        return bounds.takeUnless { it.isEmpty }
+    }
+
+    private data class SubtitleDrag(
+        val x: Float, val y: Float, val position: ClipSubtitlePosition, val text: String,
+    )
+
+    private fun moveSubtitle(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (subtitleBounds() == null) return false
+                subtitleDrag = SubtitleDrag(event.rawX, event.rawY, appearance.position, subtitle.text.toString())
+                handler.removeCallbacks(hideControls)
+                subtitle.parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val drag = subtitleDrag ?: return false
+                val bounds = subtitleBounds() ?: return true
+                val dx = event.rawX - drag.x
+                val dy = event.rawY - drag.y
+                if (movedSubtitle != null || kotlin.math.abs(dx) >= touchSlop || kotlin.math.abs(dy) >= touchSlop) {
+                    movedSubtitle = drag.position.moved(dx, dy, (bounds.width() - subtitle.width).toFloat(),
+                        (bounds.height() - subtitle.height).toFloat())
+                    positionSubtitle()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val moved = movedSubtitle
+                movedSubtitle = null
+                subtitleDrag = null
+                subtitle.parent?.requestDisallowInterceptTouchEvent(false)
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    if (moved == null) subtitle.performClick()
+                    else {
+                        appearance = appearance.copy(position = moved)
+                        appearance.save(activity)
+                        placingSubtitle = false
+                    }
+                }
+                positionSubtitle()
+                updatePlayback()
+                scheduleControls()
+            }
+            else -> return subtitleDrag != null
+        }
+        return true
     }
 
     private fun scheduleControls() {
@@ -359,6 +475,7 @@ internal class CaptureClipScreen(
 
     private fun togglePlayback() {
         if (!prepared) return
+        placingSubtitle = false
         wantsPlayback = !video.isPlaying
         if (wantsPlayback) startIfReady()
         else {
@@ -386,11 +503,17 @@ internal class CaptureClipScreen(
         }
         playback.text = if (video.isPlaying) "Duraklat" else "Oynat"
         val active = ClipTimeline.captionAt(visibleCues(), position.toLong())
-        val text = if (playbackError && initial.fullScreen) details.text.toString()
-            else if (mode == Language.OFF || active == null) "" else textFor(active)
+        val text = when {
+            subtitleDrag != null -> subtitleDrag?.text.orEmpty()
+            placingSubtitle -> "Altyazıyı istediğin yere sürükle"
+            playbackError && initial.fullScreen -> details.text.toString()
+            !displayMode.subtitles || active == null -> ""
+            else -> textFor(active)
+        }
         if (subtitle.text.toString() != text) subtitle.text = text
         val visibility = if (text.isNotBlank()) View.VISIBLE else View.GONE
         if (subtitle.visibility != visibility) subtitle.visibility = visibility
+        if (visibility == View.VISIBLE) positionSubtitle()
         updateLens(position.toLong())
     }
 
@@ -398,8 +521,8 @@ internal class CaptureClipScreen(
         val width = video.width
         val height = video.height
         if (width <= 0 || height <= 0) return
-        val lines = if (mode == Language.SOURCE || playbackError) emptyList() else screenCues.asSequence()
-            .filter { position >= it.start && position < it.end }
+        val lines = if (!displayMode.lens || mode == Language.SOURCE || playbackError) emptyList() else opticalCues.asSequence()
+            .filter { displayMode.drawsLens(it.origin) && position >= it.start && position < it.end }
             .mapNotNull { cue ->
                 val placement = ClipGeometry.at(cue.anchors, position) ?: return@mapNotNull null
                 val box = placement.box
@@ -431,7 +554,7 @@ internal class CaptureClipScreen(
     private fun textFor(cue: ClipText): String = when (mode) {
         Language.SOURCE -> cue.original
         Language.BOTH -> if (cue.turkish == null) cue.original else "${cue.turkish}\n${cue.original}"
-        Language.TURKISH, Language.OFF -> cue.turkish.orEmpty()
+        Language.TURKISH -> cue.turkish.orEmpty()
     }
 
     fun snapshot() = ClipPlaybackState(initial.fullScreen, playbackPosition(), wantsPlayback, mode.ordinal)

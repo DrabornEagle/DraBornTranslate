@@ -47,6 +47,13 @@ class CaptureInboxActivity : Activity() {
     private lateinit var host: FrameLayout
     private lateinit var gallery: LinearLayout
     private lateinit var controls: LinearLayout
+    private lateinit var selectButton: Button
+    private lateinit var deleteBar: LinearLayout
+    private lateinit var selectionLabel: TextView
+    private lateinit var deleteButton: Button
+    private var selecting = false
+    private val selectedItems = linkedSetOf<Uri>()
+    private val deletion by lazy { CaptureMediaDeletion(this, disk, ::mediaRemovalChanged) }
     private val filters = mutableListOf<Button>()
     private var filter = CaptureFilter.ALL
     private var tiles = emptyList<CaptureTile>()
@@ -74,7 +81,16 @@ class CaptureInboxActivity : Activity() {
         val screen = stack().also { gallery = it }
         host.addView(screen, FrameLayout.LayoutParams(-1, -1))
         pageRoot(host, Palette.purple)
-        screen.addView(titleBar("PS App yakalamaları", Palette.mint))
+        screen.addView(titleBar("PS App yakalamaları", Palette.mint).apply {
+            selectButton = press("Seç") {
+                if (!deletion.busy) {
+                    selecting = !selecting
+                    selectedItems.clear()
+                    renderSelection()
+                }
+            }
+            addView(selectButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+        })
         val tools = stack().apply { setPadding(dp(16), dp(6), dp(16), dp(5)) }
         screen.addView(tools)
         tools.addView(row().apply {
@@ -124,6 +140,14 @@ class CaptureInboxActivity : Activity() {
             }
         }
         screen.addView(controls)
+        deleteBar = row().apply {
+            setPadding(dp(16), dp(1), dp(16), dp(6))
+            selectionLabel = copy("", 14, Palette.white, true)
+            addView(selectionLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+            deleteButton = press("Sil", Palette.peach) { deletion.askToRemove(selectedItems) }
+            addView(deleteButton, LinearLayout.LayoutParams(-2, -2))
+        }
+        screen.addView(deleteBar)
         val gridArea = FrameLayout(this)
         screen.addView(gridArea, LinearLayout.LayoutParams(-1, 0, 1f))
         empty = copy("Yakalamalar yükleniyor…").apply {
@@ -143,10 +167,21 @@ class CaptureInboxActivity : Activity() {
             emptyView = empty
             setOnItemClickListener { _, _, position, _ ->
                 val selected = this@CaptureInboxActivity.adapter.getItem(position)
-                open(selected.capture)
+                if (selecting) selectItem(selected.capture.uri) else open(selected.capture)
+            }
+            setOnItemLongClickListener { _, _, position, _ ->
+                if (!deletion.busy) {
+                    selecting = true
+                    selectItem(this@CaptureInboxActivity.adapter.getItem(position).capture.uri)
+                }
+                true
             }
         }
         gridArea.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        deletion.restore(savedInstanceState)
+        selecting = savedInstanceState?.getBoolean("captureSelecting") == true || deletion.busy
+        savedInstanceState?.getStringArrayList("captureSelected").orEmpty().map(Uri::parse)
+            .filter { CaptureMediaDeletion.isMediaItem(it) }.forEach(selectedItems::add)
         filter = savedInstanceState?.getString("captureFilter")
             ?.let { value -> CaptureFilter.entries.firstOrNull { it.name == value } } ?: CaptureFilter.ALL
         setFilter(filter)
@@ -169,6 +204,7 @@ class CaptureInboxActivity : Activity() {
         super.onResume()
         inForeground = true
         clip?.resume()
+        deletion.resume()
         CaptureInbox.watch(this)
         CaptureInbox.enqueue(this)
         reload()
@@ -247,6 +283,10 @@ class CaptureInboxActivity : Activity() {
             runOnUiThread {
                 if (isDestroyed || request != refresh) return@runOnUiThread
                 tiles = rows
+                if (!deletion.busy) {
+                    val visible = rows.mapTo(hashSetOf()) { it.capture.uri }
+                    selectedItems.retainAll(visible)
+                }
                 showFiltered(readable)
             }
         }
@@ -277,6 +317,38 @@ class CaptureInboxActivity : Activity() {
                 CaptureFilter.PICTURES -> "Henüz kaydedilmiş fotoğraf yok."
             }
         adapter.submit(tiles.filter { filter == CaptureFilter.ALL || it.capture.video == (filter == CaptureFilter.CLIPS) })
+        renderSelection()
+    }
+
+    private fun selectItem(uri: Uri) {
+        if (deletion.busy || !CaptureMediaDeletion.isMediaItem(uri)) return
+        if (!selectedItems.add(uri)) selectedItems.remove(uri)
+        renderSelection()
+    }
+
+    private fun renderSelection() {
+        val busy = deletion.busy
+        selectButton.text = if (selecting) "Bitti" else "Seç"
+        selectButton.contentDescription = if (selecting) "Seçim modunu kapat" else "Silinecek yakalamaları seç"
+        selectButton.isEnabled = !busy && (tiles.isNotEmpty() || selecting)
+        deleteBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        selectionLabel.text = when {
+            busy -> "Silme işlemi sürüyor…"
+            selectedItems.isEmpty() -> "Silmek istediğin yakalamaları seç"
+            else -> "${selectedItems.size} yakalama seçili"
+        }
+        deleteButton.isEnabled = !busy && selectedItems.isNotEmpty()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun mediaRemovalChanged(removed: Set<Uri>) {
+        if (removed.isNotEmpty()) {
+            selectedItems.removeAll(removed)
+            if (selectedItems.isEmpty()) selecting = false
+            tiles = tiles.filterNot { it.capture.uri in removed }
+        }
+        showFiltered(CaptureInbox.canRead(this))
+        if (!deletion.busy) reload()
     }
 
     private fun toggleAutomatic() {
@@ -326,6 +398,7 @@ class CaptureInboxActivity : Activity() {
     @Deprecated("Android activity result callback")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (deletion.handleResult(code, result)) return
         if (code != PICK_CAPTURE || result != RESULT_OK) return
         val uri = data?.data ?: return
         val video = contentResolver.getType(uri)?.startsWith("video/") == true
@@ -404,12 +477,20 @@ class CaptureInboxActivity : Activity() {
 
     @Deprecated("Android navigation callback")
     override fun onBackPressed() {
-        if (clip != null) closeClip() else super.onBackPressed()
+        if (clip != null) closeClip()
+        else if (selecting && !deletion.busy) {
+            selecting = false
+            selectedItems.clear()
+            renderSelection()
+        } else if (!deletion.busy) super.onBackPressed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("captureFilter", filter.name)
+        outState.putBoolean("captureSelecting", selecting)
+        outState.putStringArrayList("captureSelected", ArrayList(selectedItems.map(Uri::toString)))
+        deletion.save(outState)
         clip?.let { screen ->
             val it = screen.capture
             outState.putString("clipUri", it.uri.toString())
@@ -490,6 +571,7 @@ class CaptureInboxActivity : Activity() {
     private inner class CaptureCell : LinearLayout(this@CaptureInboxActivity) {
         private val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         private val type = copy("", 11, Palette.white, true)
+        private val marked = copy("", 16, Palette.white, true).apply { gravity = Gravity.CENTER }
         private val timestamp = copy("", 13, Palette.white, true)
         private val state = copy("", 12)
         private val progress = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
@@ -513,6 +595,10 @@ class CaptureInboxActivity : Activity() {
                     background = filled(0xE512192B.toInt(), 8)
                 }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START)
                     .apply { topMargin = dp(6); marginStart = dp(6) })
+                addView(marked, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(6)
+                    marginEnd = dp(6)
+                })
             }
             addView(preview, LayoutParams(-1, -2))
             addView(stack().apply {
@@ -538,8 +624,15 @@ class CaptureInboxActivity : Activity() {
             progress.visibility = if (data.video && item.processing) View.VISIBLE else View.GONE
             progress.progressTintList = ColorStateList.valueOf(accent)
             progress.progress = item.percent
-            background = blend(if (data.video) 0xFF2C244B.toInt() else 0xFF203447.toInt(), Palette.surface, 15)
-            contentDescription = "$kind · ${timestamp.text} · ${state.text}"
+            val chosen = selecting && data.uri in selectedItems
+            marked.visibility = if (selecting) View.VISIBLE else View.GONE
+            marked.text = if (chosen) "✓" else ""
+            marked.background = filled(if (chosen) Palette.mint else 0xE512192B.toInt(), 14, Palette.mint)
+            marked.setTextColor(if (chosen) Palette.background else Palette.white)
+            background = if (chosen) filled(Palette.surface, 15, Palette.mint)
+                else blend(if (data.video) 0xFF2C244B.toInt() else 0xFF203447.toInt(), Palette.surface, 15)
+            val selection = if (chosen) " · Seçili" else ""
+            contentDescription = "$kind · ${timestamp.text} · ${state.text}$selection"
             tag = "capture:${data.uri}"
             thumbnail(data, image)
         }

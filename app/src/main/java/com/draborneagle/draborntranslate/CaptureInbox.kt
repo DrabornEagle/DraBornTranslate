@@ -197,6 +197,9 @@ internal object CaptureInbox {
                 arrayOf("PS App/%", "%/PS App/%", "PlayStation App/%", "%/PlayStation App/%", "Download/%", matchName))
             putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "$added DESC, $id DESC")
             putInt(ContentResolver.QUERY_ARG_LIMIT, MAX_RECENT)
+            if (Build.VERSION.SDK_INT >= 30) {
+                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
+            }
         }
         return runCatching {
             context.contentResolver.query(collection, fields, args, null)?.use { cursor ->
