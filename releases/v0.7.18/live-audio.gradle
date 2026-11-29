@@ -10,7 +10,7 @@ def runtimeDir = layout.buildDirectory.dir('generated/live-audio')
 def downloadDir = layout.buildDirectory.dir('live-audio-cache')
 def overrides = providers.gradleProperty('liveAudioRuntimeDir').orNull
 def speechIndex = providers.gradleProperty('liveSpeechIndex').orNull
-def aar = downloadDir.map { it.file('sherpa.aar') }
+def audioClasses = runtimeDir.map { it.file('sherpa-classes.jar') }
 
 def prepare = tasks.register('prepareLiveAudioRuntime') {
     inputs.file(new File(configDir, 'runtime.json'))
@@ -19,7 +19,6 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
     def bundledIndex = new File(configDir, 'gta-spoken-index.bin.gz')
     if (bundledIndex.isFile()) inputs.file(bundledIndex)
     outputs.dir(runtimeDir)
-    outputs.file(aar)
     doLast {
         def cache = downloadDir.get().asFile
         cache.mkdirs()
@@ -69,6 +68,22 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
             includeEmptyDirs = false
             into assets
         }
+        // Use the statically linked Sherpa JNI only for the release and emulator ABIs. The
+        // archive also contains a dynamic x86 ONNX Runtime that conflicts with the app's runtime.
+        def sherpaEntries = ['classes.jar': 'sherpa-classes.jar']
+        ['arm64-v8a', 'x86_64'].each { abi ->
+            def path = "jni/" + abi + "/libsherpa-onnx-jni.so"
+            sherpaEntries[path] = path
+        }
+        new ZipFile(new File(cache, 'sherpa.aar')).withCloseable { archive ->
+            sherpaEntries.each { name, relative ->
+                def target = new File(destination, relative)
+                target.parentFile.mkdirs()
+                archive.getInputStream(archive.getEntry(name)).withCloseable { input ->
+                    Files.copy(input, target.toPath())
+                }
+            }
+        }
         def baselineAssets = ['character-portraits.json']
         new ZipFile(new File(cache, 'base.apk')).withCloseable { apk ->
             apk.entries().each { entry ->
@@ -86,5 +101,5 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
 
 android.sourceSets.main.assets.srcDir(runtimeDir.get().dir('assets').asFile)
 android.sourceSets.main.jniLibs.srcDir(runtimeDir.get().dir('jni').asFile)
-dependencies.add('implementation', files(aar).builtBy(prepare))
+dependencies.add('implementation', files(audioClasses).builtBy(prepare))
 tasks.named('preBuild').configure { dependsOn(prepare) }
