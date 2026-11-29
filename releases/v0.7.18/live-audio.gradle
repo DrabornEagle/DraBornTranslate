@@ -1,0 +1,90 @@
+import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+def configDir = rootProject.file('releases/v0.7.18')
+def registry = new JsonSlurper().parse(new File(configDir, 'runtime.json'))
+def runtimeDir = layout.buildDirectory.dir('generated/live-audio')
+def downloadDir = layout.buildDirectory.dir('live-audio-cache')
+def overrides = providers.gradleProperty('liveAudioRuntimeDir').orNull
+def speechIndex = providers.gradleProperty('liveSpeechIndex').orNull
+def aar = downloadDir.map { it.file('sherpa.aar') }
+
+def prepare = tasks.register('prepareLiveAudioRuntime') {
+    inputs.file(new File(configDir, 'runtime.json'))
+    if (overrides != null) inputs.dir(file(overrides))
+    if (speechIndex != null) inputs.file(file(speechIndex))
+    def bundledIndex = new File(configDir, 'gta-spoken-index.bin.gz')
+    if (bundledIndex.isFile()) inputs.file(bundledIndex)
+    outputs.dir(runtimeDir)
+    outputs.file(aar)
+    doLast {
+        def cache = downloadDir.get().asFile
+        cache.mkdirs()
+        def checksum = { File path ->
+            MessageDigest digest = MessageDigest.getInstance('SHA-256')
+            path.withInputStream { input ->
+                byte[] bytes = new byte[131072]
+                int count
+                while ((count = input.read(bytes)) != -1) digest.update(bytes, 0, count)
+            }
+            digest.digest().encodeHex().toString()
+        }
+        registry.each { name, record ->
+            def target = new File(cache, name)
+            if (target.isFile() && checksum(target) == record.sha256) return
+            def temporary = new File(cache, name + '.part')
+            try {
+                if (overrides != null) Files.copy(new File(file(overrides), name).toPath(), temporary.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING)
+                else {
+                    def request = URI.create(record.url).toURL().openConnection()
+                    request.connectTimeout = 30000
+                    request.readTimeout = 120000
+                    request.inputStream.withCloseable { input ->
+                        temporary.withOutputStream { output -> input.transferTo(output) }
+                    }
+                }
+                if (checksum(temporary) != record.sha256) throw new GradleException('SHA-256 mismatch: ' + name)
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temporary.delete()
+            }
+        }
+        def destination = runtimeDir.get().asFile
+        delete(destination)
+        def assets = new File(destination, 'assets/live-audio')
+        assets.mkdirs()
+        ['silero_vad.onnx', 'gtcrn_simple.onnx'].each { name ->
+            Files.copy(new File(cache, name).toPath(), new File(assets, name).toPath())
+        }
+        def index = speechIndex != null ? file(speechIndex) : bundledIndex
+        if (index.isFile()) Files.copy(index.toPath(), new File(assets, 'gta-spoken-index.bin.gz').toPath())
+        copy {
+            from tarTree(resources.bzip2(new File(cache, 'ced.tar.bz2')))
+            include '*/model.int8.onnx'
+            eachFile { details -> details.path = 'ced-tiny-int8.onnx' }
+            includeEmptyDirs = false
+            into assets
+        }
+        def baselineAssets = ['character-portraits.json']
+        new ZipFile(new File(cache, 'base.apk')).withCloseable { apk ->
+            apk.entries().each { entry ->
+                def path = entry.name
+                if (entry.isDirectory() || !(path.startsWith('assets/capture-asr/') ||
+                    path.startsWith('assets/gta-character-portraits/') || baselineAssets.any { path == 'assets/' + it } ||
+                    path == 'lib/arm64-v8a/libdraborn_whisper.so')) return
+                def target = new File(destination, path.startsWith('lib/') ? 'jni/' + path.substring(4) : path)
+                target.parentFile.mkdirs()
+                apk.getInputStream(entry).withCloseable { input -> Files.copy(input, target.toPath()) }
+            }
+        }
+    }
+}
+
+android.sourceSets.main.assets.srcDir(runtimeDir.map { it.dir('assets') })
+android.sourceSets.main.jniLibs.srcDir(runtimeDir.map { it.dir('jni') })
+dependencies.add('implementation', files(aar).builtBy(prepare))
+tasks.named('preBuild').configure { dependsOn(prepare) }

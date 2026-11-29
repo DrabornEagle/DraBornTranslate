@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package com.draborneagle.draborntranslate.liveaudio
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import com.draborneagle.draborntranslate.GameTranslatorEngine
+import com.draborneagle.draborntranslate.WhisperClipNative
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+class LiveAudioService : Service() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var settings: LiveSettings
+    private var job: AutoCloseable? = null
+    private var generation = 0L
+    private var sessionTime = 0L
+    private var foreground = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        settings = LiveSettings(this)
+        manager().createNotificationChannel(NotificationChannel(CHANNEL, "Canlı Ses Çevirisi",
+            NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (val action = intent?.action) {
+            STOP -> end()
+            PAUSE -> if (foreground && job != null) {
+                job?.close()
+                job = null
+                generation = LiveSession.newRun(LiveStatus.PAUSED, settings.options())
+                manager().notify(NOTIFICATION_ID, notification(LiveStatus.PAUSED))
+            }
+            START, RESUME, CALIBRATE, RESTART -> start(action)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun start(action: String) {
+        val requested = if (action == CALIBRATE) LiveStatus.CALIBRATING else LiveStatus.STARTING
+        if (action == START && job != null) return
+        try {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Mikrofon izni gerekli.")
+            }
+            startForeground(NOTIFICATION_ID, notification(requested), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            foreground = true
+        } catch (_: SecurityException) {
+            end(LiveStatus.ERROR, "Canlı sesi başlatmak için uygulama açıkken mikrofon izni ver.")
+            return
+        } catch (_: IllegalStateException) {
+            end(LiveStatus.ERROR, "Android mikrofonu açamadı. Ekran açıkken yeniden dene.")
+            return
+        }
+        if (action == START || sessionTime == 0L) sessionTime = System.currentTimeMillis()
+        val options = settings.options()
+        job?.close()
+        generation = LiveSession.newRun(requested, options)
+        val id = generation
+        job = if (action == CALIBRATE) {
+            val calibration = LiveCalibration(this, id)
+            worker.execute {
+                val result = runCatching { calibration.run() }
+                main.post {
+                    if (generation != id) return@post
+                    val mic = result.getOrNull()
+                    if (mic != null) {
+                        settings.saveCalibration(mic)
+                        end(LiveStatus.IDLE, "Mikrofon kalibrasyonu tamamlandı. " + mic.quality)
+                    } else {
+                        end(LiveStatus.ERROR, result.exceptionOrNull()?.localizedMessage
+                            ?: "Konuşma algılanamadı. Portal sesini açıp tekrar dene.")
+                    }
+                }
+            }
+            calibration
+        } else {
+            val run = LiveRun(this, id, sessionTime, settings, options) { failure ->
+                main.post { if (generation == id) end(LiveStatus.ERROR, failure) }
+            }
+            worker.execute(run::record)
+            run
+        }
+    }
+
+    private fun end(status: LiveStatus = LiveStatus.IDLE, note: String = "") {
+        job?.close()
+        job = null
+        sessionTime = 0L
+        generation = LiveSession.newRun(status, settings.options())
+        if (note.isNotEmpty()) LiveSession.update(generation) { it.copy(note = note) }
+        if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
+        foreground = false
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (foreground || job != null) {
+            job?.close()
+            job = null
+            generation = LiveSession.newRun(LiveStatus.IDLE, settings.options())
+        }
+        worker.shutdownNow()
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun manager() = getSystemService(NotificationManager::class.java)
+
+    private fun notification(status: LiveStatus): Notification {
+        val open = PendingIntent.getActivity(this, 1, Intent(this, LiveAudioActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 2, Intent(this, LiveAudioService::class.java).setAction(STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val content = when (status) {
+            LiveStatus.PAUSED -> "Duraklatıldı"
+            LiveStatus.CALIBRATING -> "Mikrofon kalibre ediliyor"
+            else -> "Mikrofon etkin · Türkçe altyazı cihazda"
+        }
+        return Notification.Builder(this, CHANNEL).setContentTitle("Canlı Ses Çevirisi")
+            .setContentText(content).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentIntent(open)
+            .setCategory(Notification.CATEGORY_SERVICE).setOngoing(true).setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addAction(Notification.Action.Builder(null, "Durdur", stop).build()).build()
+    }
+
+    companion object {
+        private const val CHANNEL = "live-audio"
+        private const val NOTIFICATION_ID = 718
+        internal const val START = "live_audio.START"
+        internal const val RESUME = "live_audio.RESUME"
+        internal const val RESTART = "live_audio.RESTART"
+        internal const val CALIBRATE = "live_audio.CALIBRATE"
+        internal const val PAUSE = "live_audio.PAUSE"
+        internal const val STOP = "live_audio.STOP"
+    }
+}
+
+private class LiveRun(
+    private val context: Context,
+    private val id: Long,
+    private val sessionTime: Long,
+    private val settings: LiveSettings,
+    private val initial: LiveOptions,
+    private val failure: (String) -> Unit,
+) : AutoCloseable {
+    private val closed = AtomicBoolean()
+    private val pending = ArrayBlockingQueue<SpeechPhrase>(5)
+    private val skipped = AtomicLong()
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val archive = LiveArchive(context)
+    private val whisper = WhisperVerifier(context)
+    private val music = LiveMusicGate(context)
+    private val player = CaptionQueue(context, id, settings)
+    private val microphone = LiveMicrophone(context) { source, message ->
+        if (source == null && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            failure("Mikrofon izni kapatıldı.")
+        } else LiveSession.update(id) { state ->
+            if (source == null) state.copy(status = LiveStatus.INTERRUPTED, note = message, voice = false, rmsDb = -90f)
+            else state.copy(status = LiveStatus.LISTENING, note = "", source = MicSources.label(source) + " · " + message)
+        }
+    }
+    @Volatile private var heat = PowerManager.THERMAL_STATUS_NONE
+
+    fun record() {
+        var indexThread: Thread? = null
+        var translationThread: Thread? = null
+        val wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DraBornTranslate:LiveAudio")
+        try {
+            if (closed.get()) return
+            val speech = LiveModels.choose(context, initial)
+                ?: throw IllegalStateException("Yapay Zekâ Modelleri ekranından bir konuşma modeli indir.")
+            if (!LiveModels.verify(context, speech, closed::get)) {
+                if (closed.get()) return
+                throw IllegalStateException("Konuşma modeli doğrulanamadı. Yapay Zekâ Modelleri’nden yeniden indir.")
+            }
+            if (closed.get()) return
+            wake.setReferenceCounted(false)
+            wake.acquire(WAKE_INTERVAL)
+            var renewal = SystemClock.elapsedRealtime() + WAKE_INTERVAL - 60_000
+            indexThread = Thread({
+                runCatching { archive.prepare(closed::get) }.onFailure {
+                    if (!closed.get()) LiveSession.update(id) { state ->
+                        if (state.note.isEmpty()) state.copy(note = "Görev dizini açılamadı. Canlı çeviri devam ediyor.") else state
+                    }
+                }
+            }, "DraBorn-live-archive").also { it.start() }
+            GameTranslatorEngine.primeConsoleModel(context)
+            StreamingSpeech(context, speech, initial, ::offer).use { decoder ->
+                if (closed.get()) return
+                LiveSession.update(id) { it.copy(activeModel = speech.title) }
+                translationThread = Thread({
+                    try {
+                        translate()
+                    } catch (error: Exception) {
+                        if (!closed.get()) failure(error.localizedMessage ?: "Çeviri işleyicisi durdu.")
+                    } finally {
+                        whisper.release()
+                        music.close()
+                    }
+                }, "DraBorn-live-translation").also { it.start() }
+                microphone.start(initial.microphone?.source)
+                var lastMeter = 0L
+                var lastHeat = 0L
+                while (!closed.get()) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now >= renewal) {
+                        wake.acquire(WAKE_INTERVAL)
+                        renewal = now + WAKE_INTERVAL - 60_000
+                    }
+                    if (now - lastHeat >= 1600) {
+                        lastHeat = now
+                        heat = power.currentThermalStatus
+                    }
+                    val frame = microphone.next() ?: continue
+                    val progress = decoder.push(frame, heat)
+                    if (now - lastMeter >= 95) {
+                        lastMeter = now
+                        LiveSession.update(id) { state ->
+                            state.copy(rmsDb = frame.db, clipped = frame.clipped, voice = progress.talking,
+                                stableEnglish = progress.stable, onsetMs = progress.onsetMs, firstPartialMs = progress.firstPartialMs,
+                                lostFrames = microphone.lostFrames, thermal = thermalLabel(heat))
+                        }
+                    }
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (error: Exception) {
+            if (!closed.get()) failure(error.localizedMessage ?: "Canlı ses motoru başlatılamadı.")
+        } catch (_: LinkageError) {
+            if (!closed.get()) failure("Bu cihazda canlı konuşma motoru yüklenemedi.")
+        } finally {
+            close()
+            if (wake.isHeld) wake.release()
+            runCatching { microphone.await() }
+            translationThread?.interrupt()
+            runCatching { translationThread?.join(2800) }
+            archive.close()
+            runCatching { indexThread?.join(500) }
+        }
+    }
+
+    private fun offer(phrase: SpeechPhrase) {
+        if (closed.get() || pending.offer(phrase)) return
+        pending.poll()
+        skipped.incrementAndGet()
+        pending.offer(phrase)
+    }
+
+    private fun translate() {
+        val translation = ContextTranslation(context)
+        var previous: LiveCaption? = null
+        LiveHistory(context).use { history ->
+            while (!closed.get()) {
+                val phrase = pending.poll(160, TimeUnit.MILLISECONDS) ?: continue
+                val now = SystemClock.elapsedRealtime()
+                if (now - phrase.endMs > 4500) {
+                    skipped.incrementAndGet()
+                    continue
+                }
+                if (heat >= PowerManager.THERMAL_STATUS_SEVERE) {
+                    whisper.release()
+                    music.close()
+                }
+                var english = LiveLanguage.clean(phrase.text)
+                val probability = phrase.probability
+                val clearSpeech = phrase.strongFrames >= if (phrase.voicedFrames <= 7) 1 else 3
+                val confident = english != null && clearSpeech && (probability ?: .63f) >= .56f
+                val options = settings.options()
+                val startedLookup = SystemClock.elapsedRealtime()
+                var hit = if (confident) archive.query(checkNotNull(english), options, reliable = true) else null
+                var lookupMs = SystemClock.elapsedRealtime() - startedLookup
+                if (hit?.turkish == null && initial.mode != LiveMode.FAST &&
+                    heat < PowerManager.THERMAL_STATUS_MODERATE && pending.isEmpty() &&
+                    music.isLikelySong(phrase.raw)) continue
+                val doubtful = english == null || (probability ?: .54f) < when (initial.mode) {
+                    LiveMode.FAST -> .42f
+                    LiveMode.BALANCED -> .60f
+                    LiveMode.QUALITY -> .69f
+                } || phrase.clippedFrames >= 3 || !clearSpeech
+                val allowSecondPass = hit?.turkish == null && doubtful && phrase.strongFrames >= 2 &&
+                    phrase.raw.size >= LIVE_SAMPLE_RATE * 4 / 10 && pending.size <= 1 &&
+                    canVerify(heat, now - phrase.endMs)
+                if (allowSecondPass) {
+                    val verified = whisper.verify(phrase.raw)
+                    val likeness = if (verified != null && english != null)
+                        LiveLanguage.similarity(LiveLanguage.matchingKey(verified), LiveLanguage.matchingKey(english)) else 0.0
+                    if (verified != null && (likeness >= .52 || (!confident && phrase.strongFrames >= 8))) {
+                        english = verified
+                        val before = SystemClock.elapsedRealtime()
+                        hit = archive.query(verified, options, reliable = true)
+                        lookupMs += SystemClock.elapsedRealtime() - before
+                    } else if (!confident) continue
+                } else if (!confident && (english == null || !clearSpeech || (probability ?: .50f) < .47f)) continue
+
+                var source = english ?: continue
+                if (phrase.continuation && previous != null) {
+                    source = trimOverlap(previous.english, source)
+                    if (source.isEmpty()) continue
+                    if (source != english) {
+                        val before = SystemClock.elapsedRealtime()
+                        hit = archive.query(source, options, reliable = true)
+                        lookupMs += SystemClock.elapsedRealtime() - before
+                    }
+                }
+                if (closed.get()) break
+                val title = hit?.turkish ?: runCatching { translation.translate(source, hit?.scene) }.getOrNull()
+                if (closed.get()) break
+                if (title.isNullOrBlank()) {
+                    LiveSession.update(id) { it.copy(note = "Türkçe çeviri hazırlanamadı.") }
+                    continue
+                }
+                translation.remember(source)
+                val cue = LiveCaption(source, title, hit?.speaker, hit?.portrait, hit?.mission, hit?.missionEnglish,
+                    hit?.scene, hit?.turkish != null, System.currentTimeMillis(), phrase.startMs, phrase.endMs, sessionTime)
+                if (settings.options().saveHistory) runCatching { history.save(cue) }.onFailure {
+                    LiveSession.update(id) { it.copy(note = "Konuşma geçmişi kaydedilemedi.") }
+                }
+                player.enqueue(cue, lookupMs, skipped.get())
+                previous = cue
+            }
+        }
+    }
+
+    private fun trimOverlap(previous: String, text: String): String {
+        val current = text.split(' ')
+        val before = previous.split(' ')
+        val overlap = (minOf(4, current.size, before.size) downTo 2).firstOrNull { size ->
+            LiveLanguage.key(before.takeLast(size).joinToString(" ")) == LiveLanguage.key(current.take(size).joinToString(" "))
+        } ?: 0
+        return current.drop(overlap).joinToString(" ")
+    }
+
+    private fun canVerify(thermal: Int, delay: Long): Boolean {
+        if (thermal >= PowerManager.THERMAL_STATUS_SEVERE || delay > 1150) return false
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
+        return !info.lowMemory && info.availMem >= 650L * 1024 * 1024
+    }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            microphone.close()
+            whisper.cancel()
+            player.close()
+            pending.clear()
+        }
+    }
+
+    private fun thermalLabel(thermal: Int) = when {
+        thermal >= PowerManager.THERMAL_STATUS_SEVERE -> "Yük azaltıldı"
+        thermal >= PowerManager.THERMAL_STATUS_MODERATE -> "Isınıyor"
+        else -> "Normal"
+    }
+
+    companion object { private const val WAKE_INTERVAL = 30L * 60 * 1000 }
+}
+
+private class WhisperVerifier(private val context: Context) {
+    private val lock = Any()
+    private var handle = 0L
+    private var ended = false
+    private var failed = false
+
+    fun verify(audio: FloatArray): String? {
+        val opened = synchronized(lock) { if (ended || failed) return null else handle }
+        val active = if (opened != 0L) opened else {
+            val new = runCatching { WhisperClipNative.open(context.assets) }.getOrDefault(0L)
+            synchronized(lock) {
+                if (ended || new == 0L) {
+                    if (new != 0L) WhisperClipNative.close(new)
+                    failed = new == 0L
+                    return null
+                }
+                handle = new
+                new
+            }
+        }
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 3)
+        val response = runCatching { WhisperClipNative.read(active, audio, threads) }.getOrNull() ?: return null
+        return LiveLanguage.clean(response.toString(Charsets.UTF_8).lineSequence().mapNotNull {
+            it.split('\t', limit = 3).getOrNull(2)?.trim()
+        }.joinToString(" "))
+    }
+
+    fun cancel() = synchronized(lock) {
+        ended = true
+        if (handle != 0L) WhisperClipNative.stop(handle)
+    }
+
+    fun release() = synchronized(lock) {
+        if (handle != 0L) WhisperClipNative.close(handle)
+        handle = 0L
+    }
+}

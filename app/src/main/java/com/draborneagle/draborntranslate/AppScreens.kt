@@ -29,6 +29,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.draborneagle.draborntranslate.liveaudio.LiveAudioEntry
 import com.gametranslator.gametranslator_mobile.ConsoleStudioActivity
 
 internal const val VISUAL_TRANSLATION = "Görsel Çeviri"
@@ -295,6 +296,7 @@ class HomeActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         content.addView(homeCover(connectionStatus))
+        LiveAudioEntry.add(this, content)
         content.addBelow(copy("Bağlantılar", 22, Palette.white, true).apply { isAccessibilityHeading = true }, 18)
         content.addBelow(actionRow(
             connectionDestination("PS5 ve TV’ye bağlan", "Konsol ve TV altyazısı", R.drawable.ic_tv_screen, Palette.blue) {

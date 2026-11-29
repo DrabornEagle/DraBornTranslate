@@ -1,0 +1,22 @@
+{
+  "base.apk": {
+    "url": "https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.17/DraBornTranslate-v0.7.17-Android-arm64.apk",
+    "sha256": "562997c237c2005723986f34bc5e1713b35774d4f897381232d3cb898f29cf0b"
+  },
+  "sherpa.aar": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar",
+    "sha256": "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
+  },
+  "silero_vad.onnx": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+    "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+  },
+  "gtcrn_simple.onnx": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx",
+    "sha256": "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534"
+  },
+  "ced.tar.bz2": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/audio-tagging-models/sherpa-onnx-ced-tiny-audio-tagging-2024-04-19.tar.bz2",
+    "sha256": "84baf315b57d61aa69480c4fee878dab54cbc7be3e877db334e65d8b087e23c3"
+  }
+}
