@@ -1,0 +1,54 @@
+name: Publish verified v0.7.18 assets
+
+on:
+  push:
+    branches: [release/v0.7.18-apk]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: draborntranslate-v0.7.18-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SOURCE_SHA: 24c628f2df15848e5653db100c304833625dbd09
+      RELEASE_TAG: v0.7.18
+      APK_NAME: DraBornTranslate-v0.7.18-Android-arm64.apk
+      SOURCE_NAME: DraBornTranslate-v0.7.18-Kaynak.zip
+      SUMS_NAME: DraBornTranslate-v0.7.18-SHA256.txt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Restore the signed APK and verify its digest
+        run: python3 release-upload/restore_release.py "$RUNNER_TEMP/runtime" "$RUNNER_TEMP/release"
+      - name: Prepare the source archive
+        run: |
+          mkdir -p "$RUNNER_TEMP/source"
+          git archive --format=zip --prefix=DraBornTranslate-v0.7.18/ "$SOURCE_SHA" > "$RUNNER_TEMP/release/$SOURCE_NAME"
+          python3 - <<'PY'
+          from os import environ
+          from pathlib import Path
+          from zipfile import ZIP_STORED, ZipFile
+          out = Path(environ['RUNNER_TEMP']) / 'release'
+          with ZipFile(out / environ['SOURCE_NAME'], 'a') as archive:
+              archive.write(out / 'gta-spoken-index.bin.gz',
+                  'DraBornTranslate-v0.7.18/releases/v0.7.18/gta-spoken-index.bin.gz', ZIP_STORED)
+          PY
+          cd "$RUNNER_TEMP/release"
+          sha256sum "$APK_NAME" "$SOURCE_NAME" > "$SUMS_NAME"
+      - name: Publish the signed APK and source ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/release/$APK_NAME" "$RUNNER_TEMP/release/$SOURCE_NAME" "$RUNNER_TEMP/release/$SUMS_NAME" \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --latest \
+            --title "DraBornTranslate v0.7.18 · Canlı Ses Çevirisi" \
+            --notes-file releases/v0.7.18/README.md
