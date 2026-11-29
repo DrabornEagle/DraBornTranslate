@@ -84,7 +84,7 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
     }
 }
 
-android.sourceSets.main.assets.srcDir(runtimeDir.map { it.dir('assets') })
-android.sourceSets.main.jniLibs.srcDir(runtimeDir.map { it.dir('jni') })
+android.sourceSets.main.assets.srcDir(runtimeDir.get().dir('assets').asFile)
+android.sourceSets.main.jniLibs.srcDir(runtimeDir.get().dir('jni').asFile)
 dependencies.add('implementation', files(aar).builtBy(prepare))
 tasks.named('preBuild').configure { dependsOn(prepare) }
