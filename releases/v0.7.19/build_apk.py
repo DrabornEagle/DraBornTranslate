@@ -20,8 +20,9 @@ SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))$", r
 manifest_version = runpy.run_path(str(HERE.parent / "v0.7.17/manifest.py"))["manifest_version"]
 
 
-def run(*command, capture=False):
-    return subprocess.run([str(arg) for arg in command], check=True, text=True, capture_output=capture).stdout
+def run(*command, capture=False, cwd=None):
+    return subprocess.run([str(arg) for arg in command], check=True, text=True,
+                          capture_output=capture, cwd=cwd).stdout
 
 
 def verify_signature(apk, tools):
@@ -67,21 +68,21 @@ def compile_overlay(args, work):
 
 
 def assemble(base, output, overlay):
-    with ZipFile(base) as original, ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=4) as apk:
-        for entry in original.infolist():
-            name = entry.filename
-            if SIGNATURE.fullmatch(name):
-                continue
-            if name == "AndroidManifest.xml":
-                apk.writestr(entry, manifest_version(original.read(entry), "0.7.18", "0.7.19", 36, 37))
-            elif DEX.fullmatch(name):
-                apk.writestr(entry, (overlay / name).read_bytes())
-            else:
-                with original.open(entry) as source, apk.open(entry, "w") as target:
-                    shutil.copyfileobj(source, target, length=128 * 1024)
+    manifest = "AndroidManifest.xml"
+    with ZipFile(base) as original:
+        removals = [name for name in original.namelist() if SIGNATURE.fullmatch(name)]
+        changed = [manifest]
+        (overlay / manifest).write_bytes(manifest_version(original.read(manifest), "0.7.18", "0.7.19", 36, 37))
         for dex in sorted(overlay.glob("classes*.dex")):
             if dex.name not in original.namelist():
-                apk.write(dex, dex.name)
+                changed.append(dex.name)
+            elif dex.read_bytes() != original.read(dex.name):
+                removals.append(dex.name)
+                changed.append(dex.name)
+    # Preserve the compressed byte ranges of resources and models from the published APK.
+    shutil.copyfile(base, output)
+    run("zip", "-q", "-d", output, manifest, *removals)
+    run("zip", "-q", "-X", "-4", output, *changed, cwd=overlay)
 
 
 def sign(keys, aligned, signed, tools, work):

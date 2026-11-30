@@ -30,7 +30,7 @@ Bir Portal ve gerçek Android telefonla oyun içi algılama, toplam altyazı gec
 
 Android 10 ve üzeri ARM64. Sürüm kodu **37**. Yayımlanan APK v5 serisinin orijinal imzasıyla güncelleme olarak kurulur. Cihazda daha önce indirilen konuşma modelleri kullanılabilir.
 
-Sürüm paketi [v0.7.18 ARM64 APK’sının](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.18) üzerine yeni canlı çeviri kodunu yerleştirir. Derleme JDK 17, Android SDK Platform 35, Build Tools 35, Gradle 8.14.3 Kotlin kütüphaneleri, dex2jar 2.4, Dexlib2 2.5.2, Guava ve JSR305 kullanır.
+Sürüm paketi [v0.7.18 ARM64 APK’sının](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.18) üzerine yeni canlı çeviri kodunu yerleştirir. Derleme Info-ZIP, JDK 17, Android SDK Platform 35, Build Tools 35, Gradle 8.14.3 Kotlin kütüphaneleri, dex2jar 2.4, Dexlib2 2.5.2, Guava ve JSR305 kullanır.
 
 ```sh
 python3 releases/v0.7.19/build_apk.py DraBornTranslate-v0.7.18-Android-arm64.apk \
