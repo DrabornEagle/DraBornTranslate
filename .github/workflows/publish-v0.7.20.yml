@@ -1,0 +1,57 @@
+name: Publish verified v0.7.20 assets
+
+on:
+  push:
+    branches: [release/v0.7.20-apk]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: draborntranslate-v0.7.20-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: 2f60caefe4d2bec4f2e007b86a7fade9bbe8f503
+      RELEASE_TAG: v0.7.20
+      APK_NAME: DraBornTranslate-v0.7.20-Android-arm64.apk
+      SOURCE_NAME: DraBornTranslate-v0.7.20-Kaynak.zip
+      SUMS_NAME: DraBornTranslate-v0.7.20-SHA256.txt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Reassemble and verify the signed APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          curl -fLsS --retry 3 https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.19/DraBornTranslate-v0.7.19-Android-arm64.apk -o "$RUNNER_TEMP/base.apk"
+          model="$(python3 -c 'import json; print(json.load(open("releases/v0.7.20/punctuation.json"))["url"])')"
+          curl -fLsS --retry 3 "$model" -o "$RUNNER_TEMP/punctuation.tar.bz2"
+          python3 release-upload/restore.py "$RUNNER_TEMP/base.apk" "$RUNNER_TEMP/punctuation.tar.bz2" "$RUNNER_TEMP/release/$APK_NAME"
+      - name: Archive the tested source and checksums
+        run: |
+          git archive --format=zip --prefix=DraBornTranslate-v0.7.20/ "$SOURCE_SHA" > "$RUNNER_TEMP/release/$SOURCE_NAME"
+          python3 - <<'PY'
+          from os import environ
+          from pathlib import Path
+          from zipfile import ZIP_STORED, ZipFile
+          d=Path(environ["RUNNER_TEMP"])/"release"
+          with ZipFile(d/environ["SOURCE_NAME"],"a") as z:
+              z.write(d/"gta-spoken-index.bin.gz","DraBornTranslate-v0.7.20/releases/v0.7.18/gta-spoken-index.bin.gz",ZIP_STORED)
+          PY
+          cd "$RUNNER_TEMP/release"
+          sha256sum "$APK_NAME" "$SOURCE_NAME" > "$SUMS_NAME"
+      - name: Publish the signed update and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/release/$APK_NAME" "$RUNNER_TEMP/release/$SOURCE_NAME" "$RUNNER_TEMP/release/$SUMS_NAME" \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --latest \
+            --title "DraBornTranslate v0.7.20 · Canlı Çeviri Kalitesi" \
+            --notes-file releases/v0.7.20/README.md
