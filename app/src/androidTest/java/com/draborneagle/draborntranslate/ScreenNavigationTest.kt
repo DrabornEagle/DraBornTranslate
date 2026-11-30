@@ -622,7 +622,11 @@ class ScreenNavigationTest {
                 }
                 screenshot("07-son-ps-app-klibi")
                 click("Kareyi aç")
-                waitFor { resumed() is FocusActivity && resumed()?.intent?.data == clip }
+                waitFor {
+                    val frame = resumed() as? FocusActivity ?: return@waitFor false
+                    frame.intent.data?.lastPathSegment == clip.lastPathSegment &&
+                        frame.intent.hasExtra("captureFrameAtMs")
+                }
                 onMain { resumed()?.finish() }
             }
         } finally {
