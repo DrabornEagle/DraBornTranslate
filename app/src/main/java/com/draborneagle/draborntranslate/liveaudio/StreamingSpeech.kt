@@ -42,6 +42,7 @@ internal data class SpeechPhrase(
     val reviewed: Boolean = false,
     val brokenStart: Boolean = false,
     val cutOff: Boolean = false,
+    val direct: Boolean = false,
 )
 
 internal data class SpeechProgress(
@@ -56,7 +57,7 @@ internal class StreamingSpeech(
     model: SpeechModel,
     private val options: LiveOptions,
     private val output: (SpeechPhrase) -> Unit,
-) : AutoCloseable {
+) : LiveSpeech {
     private val recognizer = createRecognizer(context, model, options)
     private val vad = try {
         openVoiceDetector(context)
@@ -86,7 +87,7 @@ internal class StreamingSpeech(
     private var sequence = -1L
     private var continued = false
 
-    fun push(frame: MicFrame, thermal: Int): SpeechProgress {
+    override fun push(frame: MicFrame, thermal: Int): SpeechProgress {
         if (epoch != frame.epoch || (sequence >= 0 && frame.sequence != sequence + 1)) {
             stream?.let { finalize(it, false) }
             reset()

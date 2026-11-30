@@ -96,6 +96,7 @@ internal object LiveLanguage {
 internal class ContextTranslation(
     mode: LiveMode,
     private val punctuate: (String) -> String = { it },
+    private val contextual: ((String, String?) -> String?)? = null,
     inference: (String, Int) -> String?,
 ) {
     private val width = when (mode) {
@@ -106,8 +107,14 @@ internal class ContextTranslation(
     private val pipeline = GameTranslationPipeline(packLookup = { null }) { inference(it, width) }
     private data class Line(val english: String, val endMs: Long)
     private data class Key(val previous: String?, val input: String)
+    var activeEngine = ""
+        private set
     private val prior = ArrayDeque<Line>()
     private val cache = object : LinkedHashMap<Key, String>(128, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, String>?): Boolean = size > 128
+    }
+
+    private val contextualCache = object : LinkedHashMap<Key, String>(128, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, String>?): Boolean = size > 128
     }
 
@@ -118,22 +125,38 @@ internal class ContextTranslation(
 
     fun translate(english: String, scene: String?, startMs: Long): String? {
         val text = LiveLanguage.matchingKey(english)
-        val recent = prior.filter { startMs - it.endMs <= 12_000L }
+        val recent = prior.filter { startMs - it.endMs in -220L..8500L }
         val environment = LiveLanguage.key((listOfNotNull(scene) + recent.map(Line::english) + english).joinToString(" "))
-        val police = policeTerms.containsMatchIn(environment)
+        val weather = weatherTerms.containsMatchIn(environment) && !policeTerms.containsMatchIn(LiveLanguage.key(english))
+        val police = !weather && policeTerms.containsMatchIn(environment)
         val literalForest = forestTerms.containsMatchIn(environment)
         val previousLine = recent.lastOrNull()?.english
         val topical = contextualPhrases(text, police, literalForest, environment, previousLine)
+        activeEngine = "Diyalog sözlüğü"
         if (topical != null) return topical
         if (LiveLanguage.properNames.any { LiveLanguage.key(it) == text }) return english
-        val adjusted = rewriteDialogue(restorePunctuation(english), environment, police)
-        val input = spokenPunctuation(adjusted)
+        val original = restorePunctuation(english)
+        val clarified = DialogueAdaptation.clarify(original, environment, police)
+        val meaning = LiveMeaning(english)
+        val input = spokenPunctuation(rewriteDialogue(clarified, environment, police))
         val previous = previousLine?.takeIf { DialogueContext.mightNeedPrevious(input) }
             ?.let(::restorePunctuation)?.let(::spokenPunctuation)
         val key = Key(previous, input)
-        val meaning = LiveMeaning(english)
-        return cache[key] ?: pipeline.translate(TranslationInput(input, previousSubtitle = previous)).text
+        activeEngine = "Töz-Çevir-1"
+        val direct = cache[key] ?: pipeline.translate(TranslationInput(input, previousSubtitle = previous)).text
             ?.trim()?.takeIf(meaning::accepts)?.let(::capitalizeSentences)?.also { cache[key] = it }
+        if (direct != null || contextual == null) return direct
+
+        val prepared = spokenPunctuation(clarified)
+        val background = if (clarified == original) DialoguePrompt.background(original, recent.map(Line::english)) else null
+        val fallbackKey = Key(background, prepared)
+        val candidate = contextualCache[fallbackKey] ?: contextual.invoke(prepared, background)
+            ?.trim()?.takeIf(meaning::accepts)?.let(::capitalizeSentences)
+        if (candidate != null) {
+            contextualCache[fallbackKey] = candidate
+            activeEngine = "Hy-MT2"
+        }
+        return candidate
     }
 
     private fun restorePunctuation(text: String): String {
@@ -218,7 +241,15 @@ internal class ContextTranslation(
         "do not get cute with me", "don t get cute with me" -> "Bana numara yapma."
         "i am good" -> if (previous?.let { offer.containsMatchIn(it) } == true) "Sağ ol, gerek yok." else null
         "he s clean", "she s clean" -> if (drugScreen.containsMatchIn(environment)) "Testi temiz çıktı." else null
-        "we got heat on us", "we have heat on us" -> if (police) "Polis peşimize düştü." else "Peşimizdeler."
+        "we got heat on us", "we have heat on us" -> when {
+            police -> "Polis peşimize düştü."
+            weatherTerms.containsMatchIn(environment) -> "Sıcak bastırdı."
+            else -> "Peşimizdeler."
+        }
+        "lay low till the heat dies down", "lay low until the heat dies down" ->
+            if (police) "Polis peşimizi bırakana kadar ortalıkta görünme." else null
+        "you are killing me man", "you are killing me" ->
+            if (expenseTerms.containsMatchIn(environment)) "Yuh, bu kadar da olmaz." else null
         "this ain t worth the trouble", "this ai not worth the trouble", "this is not worth the trouble" ->
             "Bunun için başımızı belaya sokmaya değmez."
         "we are not out of the woods yet" -> if (literalForest) null else "Henüz tehlikeyi atlatmadık."
@@ -229,6 +260,8 @@ internal class ContextTranslation(
 
     companion object {
         private val policeTerms = Regex("\\b(police|cops|cop|sheriff|sirens|polis|chase)\\b")
+        private val weatherTerms = Regex("""\b(?:weather|degrees|shade|heatwave|temperature|humidity|ac (?:is|just|died)|air conditioning|sicaklik)\b""")
+        private val expenseTerms = Regex("""\b(?:bucks|dollars|charged|price|expensive|overpriced|costs)\b""")
         private val forestTerms = Regex("\\b(forest|woodland|trees|trail|orman|agac)\\b")
         private val prisonTerms = Regex("\\b(prison|jail|inmate|warden|cezaevi|hapishane|mahkum)\\b")
         private val turkish = Locale.forLanguageTag("tr-TR")

@@ -25,6 +25,8 @@ internal data class SpeechModel(
     val description: String,
     val ramMb: Int,
     val files: List<ModelFile>,
+    val kind: String = "zipformer",
+    val assetDirectory: String? = null,
 ) {
     val bytes = files.sumOf { it.bytes }
 }
@@ -49,8 +51,8 @@ internal object LiveModels {
                 SpeechModel(model.getString("id"), model.getString("title"), model.getString("version"),
                     model.getString("description"), model.getInt("ramMb"), List(files.length()) { index ->
                         val file = files.getJSONObject(index)
-                        ModelFile(file.getString("name"), file.getString("url"), file.getLong("bytes"), file.getString("sha256"))
-                    })
+                        ModelFile(file.getString("name"), file.optString("url"), file.getLong("bytes"), file.getString("sha256"))
+                    }, model.optString("kind", "zipformer"), model.optString("assetDirectory").takeIf(String::isNotBlank))
             }
         }.also { cached = it }
     }
@@ -58,32 +60,45 @@ internal object LiveModels {
     fun directory(context: Context, model: SpeechModel): File =
         File(context.noBackupFilesDir, "live-stt/" + model.id + "-" + model.version)
 
-    fun available(context: Context, model: SpeechModel): Boolean =
-        model.files.all { File(directory(context, model), it.name).length() == it.bytes }
+    fun available(context: Context, model: SpeechModel): Boolean {
+        val directory = model.assetDirectory
+        if (directory != null) {
+            val assets = runCatching { context.assets.list(directory)?.toSet() }.getOrNull() ?: return false
+            return model.files.all { it.name in assets }
+        }
+        return model.files.all { File(directory(context, model), it.name).length() == it.bytes }
+    }
 
-    fun totalRamMb(context: Context): Long = ActivityManager.MemoryInfo().also {
+    fun memory(context: Context) = ActivityManager.MemoryInfo().also {
         context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
-    }.totalMem / (1024 * 1024)
+    }
+
+    fun totalRamMb(context: Context): Long = memory(context).totalMem / (1024 * 1024)
 
     fun compatible(context: Context, model: SpeechModel): Boolean =
-        Build.SUPPORTED_64_BIT_ABIS.any { it in setOf("arm64-v8a", "x86_64") } && totalRamMb(context) >= model.ramMb + 1024
+        Build.SUPPORTED_64_BIT_ABIS.any { it in setOf("arm64-v8a", "x86_64") } &&
+            totalRamMb(context) >= if (model.kind == "translation") 4200 else model.ramMb + 1024L
 
     fun thermal(context: Context): Int = context.getSystemService(PowerManager::class.java).currentThermalStatus
 
     fun choose(context: Context, options: LiveOptions): SpeechModel? {
-        val list = catalog(context).filter { compatible(context, it) && available(context, it) }
-        if (options.model != "auto") return list.firstOrNull { it.id == options.model }
-        val compact = list.firstOrNull { it.id == "zipformer-compact" }
-        val quality = list.firstOrNull { it.id == "zipformer-quality" }
-        val qualityPreferred = options.mode == LiveMode.QUALITY && totalRamMb(context) >= 4800 &&
-            thermal(context) < PowerManager.THERMAL_STATUS_MODERATE
-        return if (qualityPreferred) quality ?: compact else compact ?: quality
+        val list = catalog(context).filter { it.kind != "translation" && compatible(context, it) && available(context, it) }
+        if (options.model != "auto") list.firstOrNull { it.id == options.model }?.let { return it }
+        val memory = memory(context)
+        val smallModel = options.mode == LiveMode.FAST || memory.lowMemory ||
+            memory.availMem < 620L * 1024 * 1024 || thermal(context) >= PowerManager.THERMAL_STATUS_MODERATE
+        return list.firstOrNull { it.id == if (smallModel) "moonshine-tiny" else "moonshine-base" }
+            ?: list.firstOrNull()
     }
 
+    fun contextual(context: Context): SpeechModel? = catalog(context).firstOrNull { it.kind == "translation" }
+
     fun verify(context: Context, model: SpeechModel, cancelled: () -> Boolean): Boolean =
-        model.files.all { file -> valid(File(directory(context, model), file.name), file, cancelled) }
+        if (model.assetDirectory != null) !cancelled() && available(context, model)
+        else model.files.all { file -> valid(File(directory(context, model), file.name), file, cancelled) }
 
     fun download(context: Context, model: SpeechModel, replace: Boolean = false) {
+        if (model.assetDirectory != null || !compatible(context, model)) return
         val app = context.applicationContext
         synchronized(lock) {
             if (busy(model.id)) return
@@ -120,7 +135,7 @@ internal object LiveModels {
     }
 
     fun remove(context: Context, model: SpeechModel): Boolean = synchronized(lock) {
-        if (busy(model.id)) return@synchronized false
+        if (model.assetDirectory != null || busy(model.id)) return@synchronized false
         val removed = directory(context, model).deleteRecursively()
         if (removed) jobs.remove(model.id)
         removed

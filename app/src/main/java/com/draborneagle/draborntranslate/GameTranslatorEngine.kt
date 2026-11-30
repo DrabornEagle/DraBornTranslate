@@ -120,8 +120,8 @@ internal class GameTranslatorEngine(
             }
         }
 
-        internal fun liveConsoleTranslation(context: Context, text: String, beamWidth: Int): String? {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6)
+        internal fun liveConsoleTranslation(context: Context, text: String, beamWidth: Int, budgetMs: Long): String? {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs)
             val work = FutureTask(Callable {
                 val meaning = LiveMeaning(text, preserveNames = false)
                 if (System.nanoTime() >= deadline) null else model(context.applicationContext)
@@ -132,7 +132,7 @@ internal class GameTranslatorEngine(
             // Share the loaded ONNX sessions without queuing subtitles behind pending OCR work.
             submit(-1) { work.run() }
             return try {
-                work.get(6, TimeUnit.SECONDS)
+                work.get(budgetMs, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 work.cancel(false)
                 Thread.currentThread().interrupt()

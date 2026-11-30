@@ -6,9 +6,14 @@ import java.util.zip.ZipFile
 
 def configDir = rootProject.file('releases/v0.7.18')
 def registry = new JsonSlurper().parse(new File(configDir, 'runtime.json'))
+def baselineSpec = rootProject.file('releases/v0.7.21/runtime-base.json')
+registry['base.apk'] = new JsonSlurper().parse(baselineSpec)
 def punctuationSpec = rootProject.file('releases/v0.7.20/punctuation.json')
 def punctuation = new JsonSlurper().parse(punctuationSpec)
 registry['punct-en.tar.bz2'] = punctuation
+def moonshineSpec = rootProject.file('releases/v0.7.21/moonshine.json')
+def moonshine = new JsonSlurper().parse(moonshineSpec)
+registry.putAll(moonshine)
 def runtimeDir = layout.buildDirectory.dir('generated/live-audio')
 def downloadDir = layout.buildDirectory.dir('live-audio-cache')
 def overrides = providers.gradleProperty('liveAudioRuntimeDir').orNull
@@ -17,7 +22,9 @@ def audioClasses = runtimeDir.map { it.file('sherpa-classes.jar') }
 
 def prepare = tasks.register('prepareLiveAudioRuntime') {
     inputs.file(new File(configDir, 'runtime.json'))
+    inputs.file(baselineSpec)
     inputs.file(punctuationSpec)
+    inputs.file(moonshineSpec)
     if (overrides != null) inputs.dir(file(overrides))
     if (speechIndex != null) inputs.file(file(speechIndex))
     def bundledIndex = new File(configDir, 'gta-spoken-index.bin.gz')
@@ -84,6 +91,34 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
                 throw new GradleException('SHA-256 mismatch: ' + member.asset)
             }
         }
+        moonshine.each { archive, model ->
+            def directory = new File(assets, model.id)
+            def names = model.files.collect { '**/' + it.name }
+            copy {
+                from tarTree(resources.bzip2(new File(cache, archive)))
+                include names
+                eachFile { details -> details.path = details.name }
+                includeEmptyDirs = false
+                into directory
+            }
+            model.files.each { file ->
+                if (checksum(new File(directory, file.name)) != file.sha256) {
+                    throw new GradleException("SHA-256 mismatch: ${model.id}/${file.name}")
+                }
+            }
+        }
+        def modelFixtures = new File(destination, 'test-assets/live-audio')
+        copy {
+            from tarTree(resources.bzip2(new File(cache, 'moonshine-base.tar.bz2')))
+            include '**/test_wavs/0.wav'
+            eachFile { details -> details.path = 'moonshine-spoken.wav' }
+            includeEmptyDirs = false
+            into modelFixtures
+        }
+        if (checksum(new File(modelFixtures, 'moonshine-spoken.wav')) !=
+            '148b936b43ce7c546a866e64da059f0458aee2d65e617f16e9d94f06e8d99ed6') {
+            throw new GradleException('SHA-256 mismatch: moonshine-spoken.wav')
+        }
         // Use the statically linked Sherpa JNI only for the release and emulator ABIs. The
         // archive also contains a dynamic x86 ONNX Runtime that conflicts with the app's runtime.
         def sherpaEntries = ['classes.jar': 'sherpa-classes.jar']
@@ -106,6 +141,7 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
                 def path = entry.name
                 if (entry.isDirectory() || !(path.startsWith('assets/capture-asr/') ||
                     path.startsWith('assets/gta-character-portraits/') || baselineAssets.any { path == 'assets/' + it } ||
+                    (!index.isFile() && path == 'assets/live-audio/gta-spoken-index.bin.gz') ||
                     path == 'lib/arm64-v8a/libdraborn_whisper.so')) return
                 def target = new File(destination, path.startsWith('lib/') ? 'jni/' + path.substring(4) : path)
                 target.parentFile.mkdirs()
@@ -116,6 +152,7 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
 }
 
 android.sourceSets.main.assets.srcDir(runtimeDir.get().dir('assets').asFile)
+android.sourceSets.androidTest.assets.srcDir(runtimeDir.get().dir('test-assets').asFile)
 android.sourceSets.main.jniLibs.srcDir(runtimeDir.get().dir('jni').asFile)
 dependencies.add('implementation', files(audioClasses).builtBy(prepare))
 tasks.named('preBuild').configure { dependsOn(prepare) }

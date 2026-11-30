@@ -1,0 +1,65 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+def nativeTarget = providers.gradleProperty('targetAbi').getOrElse('arm64-v8a')
+def nativeOverride = providers.gradleProperty('liveMtNativeDir').orNull
+def liveMtAssets = layout.buildDirectory.dir('generated/live-mt/jni')
+def liveMtCache = layout.buildDirectory.dir('live-mt-cache')
+def releaseDir = rootProject.file('releases/v0.7.21')
+def revision = 'b12868'
+def archiveDigest = '1d7075ace6b91eb508c517d688aae91f28d541722bfca71cd7adf78ccd5d60c8'
+def sdkDirectory = androidComponents.sdkComponents.sdkDirectory
+def ndkRevision = android.ndkVersion
+
+def prepareLiveMt = tasks.register('prepareLiveMt') {
+    inputs.property('abi', nativeTarget)
+    inputs.property('revision', revision)
+    inputs.property('archiveDigest', archiveDigest)
+    inputs.property('ndkRevision', ndkRevision)
+    inputs.dir(rootProject.file('app/src/main/cpp/live-mt'))
+    inputs.file(new File(releaseDir, 'build-live-mt.sh'))
+    if (nativeOverride != null) inputs.dir(file(nativeOverride))
+    outputs.dir(liveMtAssets)
+    doLast {
+        def destination = liveMtAssets.get().asFile
+        delete(destination)
+        if (nativeOverride != null) {
+            def relative = nativeTarget + '/libdraborn_live_mt.so'
+            def target = new File(destination, relative)
+            target.parentFile.mkdirs()
+            Files.copy(new File(file(nativeOverride), relative).toPath(), target.toPath())
+            return
+        }
+        def cache = liveMtCache.get().asFile
+        cache.mkdirs()
+        def archive = new File(cache, 'llama-' + revision + '.tar.gz')
+        if (!archive.isFile() || archive.withInputStream { sha256(it) } != archiveDigest) {
+            def partial = new File(cache, archive.name + '.part')
+            try {
+                def connection = URI.create("https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/${revision}").toURL().openConnection()
+                connection.connectTimeout = 30000
+                connection.readTimeout = 120000
+                connection.inputStream.withCloseable { source ->
+                    partial.withOutputStream { target -> source.transferTo(target) }
+                }
+                if (partial.withInputStream { sha256(it) } != archiveDigest) throw new GradleException('llama.cpp SHA-256 mismatch')
+                Files.move(partial.toPath(), archive.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                partial.delete()
+            }
+        }
+        def source = new File(temporaryDir, 'llama.cpp-' + revision)
+        delete(source)
+        copy {
+            from tarTree(resources.gzip(archive))
+            into temporaryDir
+        }
+        def ndk = new File(sdkDirectory.get().asFile, 'ndk/' + ndkRevision)
+        exec {
+            commandLine 'bash', new File(releaseDir, 'build-live-mt.sh'), source, ndk, nativeTarget, destination
+        }
+    }
+}
+
+android.sourceSets.main.jniLibs.srcDir(liveMtAssets.get().asFile)
+tasks.named('preBuild').configure { dependsOn(prepareLiveMt) }

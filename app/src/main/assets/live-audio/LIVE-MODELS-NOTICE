@@ -1,0 +1,13 @@
+Moonshine v2 English Tiny and Base INT8
+Copyright (c) 2025 Useful Sensors, Inc. (dba Moonshine AI)
+English model weights are licensed under the MIT License. See the LICENSE included with each model.
+Publisher: https://github.com/moonshine-ai/moonshine
+ONNX conversions: https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+
+Hy-MT2-1.8B Q4_K_M is a separate, optional download under the Apache License 2.0.
+Publisher: https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF
+See HY-MT2-LICENSE.
+
+The on-device translation backend uses llama.cpp, which is licensed under the MIT License.
+Source: https://github.com/ggml-org/llama.cpp/tree/b12868
+See LLAMA-CPP-LICENSE.

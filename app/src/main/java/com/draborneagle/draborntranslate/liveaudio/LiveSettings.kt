@@ -72,6 +72,7 @@ internal data class LiveOptions(
     val manualMission: String?,
     val saveHistory: Boolean,
     val microphone: MicCalibration?,
+    val contextualTranslation: Boolean = true,
 )
 
 internal class LiveSettings(context: Context) {
@@ -85,6 +86,8 @@ internal class LiveSettings(context: Context) {
             prefs.getString("micQuality", "Kalibrasyon tamamlandı").orEmpty(),
             enum(prefs.getString("micFilter", null), NoiseProfile.BALANCED),
         ) else null
+        val selected = prefs.getString("model", "auto").orEmpty()
+        val model = if (selected.startsWith("zipformer") && !prefs.getBoolean("modelV21", false)) "auto" else selected
         return LiveOptions(
             mode,
             enum(prefs.getString("noise", null), when (mode) {
@@ -92,17 +95,19 @@ internal class LiveSettings(context: Context) {
                 LiveMode.BALANCED -> mic?.profile ?: NoiseProfile.BALANCED
                 LiveMode.QUALITY -> NoiseProfile.CLEAR
             }),
-            prefs.getString("model", "auto").orEmpty(),
+            model,
             prefs.getBoolean("autoMission", true),
             prefs.getString("manualMission", null),
             prefs.getBoolean("history", true),
             mic,
+            prefs.getBoolean("contextualTranslation", true),
         )
     }
 
     fun setMode(value: LiveMode) { prefs.edit().putString("mode", value.name).remove("noise").apply() }
     fun setNoise(value: NoiseProfile) { prefs.edit().putString("noise", value.name).apply() }
-    fun setModel(value: String) { prefs.edit().putString("model", value).apply() }
+    fun setModel(value: String) { prefs.edit().putString("model", value).putBoolean("modelV21", true).apply() }
+    fun setContextualTranslation(value: Boolean) { prefs.edit().putBoolean("contextualTranslation", value).apply() }
     fun setAutoMission(value: Boolean) { prefs.edit().putBoolean("autoMission", value).apply() }
     fun setManualMission(value: String?) { prefs.edit().putString("manualMission", value).apply() }
     fun setHistory(value: Boolean) { prefs.edit().putBoolean("history", value).apply() }
@@ -177,6 +182,7 @@ internal data class LiveState(
     val filtered: Long = 0,
     val skipped: Long = 0,
     val activeModel: String = "",
+    val activeTranslation: String = "",
     val source: String = "",
     val quality: String = "",
     val onsetMs: Long? = null,

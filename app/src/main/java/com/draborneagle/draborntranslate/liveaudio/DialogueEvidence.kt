@@ -43,7 +43,9 @@ internal class SpokenUtterances {
     private var held: Piece? = null
     private var rejected = 0
 
-    fun accept(text: String, startMs: Long, endMs: Long, overlaps: Boolean, cut: Boolean): Complete? {
+    fun accept(
+        text: String, startMs: Long, endMs: Long, overlaps: Boolean, cut: Boolean, finalEndpoint: Boolean = false,
+    ): Complete? {
         val prior = held?.takeIf { startMs - it.end in -250L..580L && (!it.cut || overlaps) }
         if (held != null && prior == null) rejected++
         held = null
@@ -52,7 +54,7 @@ internal class SpokenUtterances {
             (prior.text.trimEnd('.', '…', ',') + " " + remainder).trimEnd()
         }
         val start = prior?.start ?: startMs
-        if (DialogueEvidence.needsEnding(joined) || cut && DialogueEvidence.startsCondition(joined)) {
+        if (!finalEndpoint && (DialogueEvidence.needsEnding(joined) || cut && DialogueEvidence.startsCondition(joined))) {
             if (endMs - start <= 6600L) held = Piece(joined, start, endMs, cut) else rejected++
             return null
         }

@@ -175,6 +175,7 @@ private class LiveRun(
     private val whisper = WhisperVerifier(context)
     private val music = LiveMusicGate(context)
     private val punctuation = DialoguePunctuation(context)
+    private val contextual = LiveContextModel(context, initial)
     private val player = CaptionQueue(context, id, settings)
     private val microphone = LiveMicrophone(context) { source, message ->
         if (source == null && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -211,15 +212,20 @@ private class LiveRun(
                 }
             }, "DraBorn-live-archive").also { it.start() }
             GameTranslatorEngine.primeConsoleModel(context)
-            StreamingSpeech(context, speech, initial, ::offer).use { decoder ->
+            val recorder: LiveSpeech = if (speech.kind == "moonshine") {
+                MoonshineSpeech(context, speech, initial, ::offer, ::skip, ::reject, failure)
+            } else StreamingSpeech(context, speech, initial, ::offer)
+            recorder.use { decoder ->
                 if (closed.get()) return
                 LiveSession.update(id) { it.copy(activeModel = speech.title) }
                 translationThread = Thread({
                     try {
+                        contextual.prepare()
                         translate()
                     } catch (error: Exception) {
                         if (!closed.get()) failure(error.localizedMessage ?: "Çeviri işleyicisi durdu.")
                     } finally {
+                        contextual.release()
                         punctuation.close()
                     }
                 }, "DraBorn-live-translation").also { it.start() }
@@ -280,8 +286,17 @@ private class LiveRun(
     }
 
     private fun translate() {
-        val translation = ContextTranslation(initial.mode, punctuation::restore) { text, width ->
-            GameTranslatorEngine.liveConsoleTranslation(context, text, width)
+        val translation = ContextTranslation(initial.mode, { line ->
+            if (line.lastOrNull()?.let { it in ".?!" } == true) line else punctuation.restore(line)
+        }, { source, background ->
+            contextual.translate(source, background, heat, pending.size)
+        }) { text, width ->
+            val budget = if (pending.size >= 2) 1100L else when (initial.mode) {
+                LiveMode.FAST -> 1450L
+                LiveMode.BALANCED -> 1850L
+                LiveMode.QUALITY -> 2400L
+            }
+            GameTranslatorEngine.liveConsoleTranslation(context, text, width, budget)
         }
         val utterances = SpokenUtterances()
         var previous: LiveCaption? = null
@@ -297,29 +312,35 @@ private class LiveRun(
                 }
                 val age = now - phrase.endMs
                 // A valid line can still catch up when it is the only line waiting.
-                if (phrase.endMs <= (previous?.endMs ?: 0L) || (age > 3300L && pending.isNotEmpty())) {
+                if (phrase.endMs <= (previous?.endMs ?: 0L) || (age > 4200L && pending.isNotEmpty())) {
                     skip()
                     continue
                 }
                 val english = LiveLanguage.clean(phrase.text)
-                if (english == null || (!phrase.reviewed &&
-                        (phrase.brokenStart || !SpeechEvidence.recognized(english, phrase.probability, phrase.voicedFrames,
-                            phrase.strongFrames, phrase.peakVoice)))) {
+                if (english == null) {
+                    if (phrase.direct) reject() else review(phrase, age)
+                    continue
+                }
+                if (!phrase.direct && !phrase.reviewed && (phrase.brokenStart ||
+                        !SpeechEvidence.recognized(english, phrase.probability, phrase.voicedFrames,
+                            phrase.strongFrames, phrase.peakVoice))) {
                     review(phrase, age)
                     continue
                 }
                 LiveSession.update(id) { it.copy(recognized = it.recognized + 1) }
-                val complete = utterances.accept(english, phrase.startMs, phrase.endMs, phrase.continuation, phrase.cutOff)
+                val complete = utterances.accept(english, phrase.startMs, phrase.endMs, phrase.continuation, phrase.cutOff,
+                    finalEndpoint = phrase.direct && !phrase.cutOff)
                 val expired = utterances.takeRejected()
                 if (expired > 0) LiveSession.update(id) { it.copy(filtered = it.filtered + expired) }
                 if (complete == null) continue
                 val source = if (phrase.continuation && !complete.joined && previous != null)
                     DialogueEvidence.trimOverlap(previous.english, complete.text) else complete.text
                 if (source.isBlank()) continue
-                val reliable = SpeechEvidence.mayUpdateMission(phrase.probability, phrase.strongFrames, phrase.peakVoice)
+                val reliable = if (phrase.direct) phrase.strongFrames >= 4 && phrase.peakVoice >= .62f
+                    else SpeechEvidence.mayUpdateMission(phrase.probability, phrase.strongFrames, phrase.peakVoice)
                 val options = settings.options()
                 val startedLookup = SystemClock.elapsedRealtime()
-                val hit = if (reliable) archive.query(source, options, reliable = true) else null
+                val hit = if (reliable) archive.query(source, options, reliable = true, exactOnly = phrase.direct) else null
                 val lookupMs = SystemClock.elapsedRealtime() - startedLookup
                 if (closed.get()) break
                 val startedTranslation = SystemClock.elapsedRealtime()
@@ -328,6 +349,7 @@ private class LiveRun(
                 val title = archived ?: runCatching {
                     translation.translate(source, hit?.scene, complete.startMs)
                 }.getOrNull()
+                val engine = if (archived != null) "GTA 6 arşivi" else translation.activeEngine
                 val inferenceMs = SystemClock.elapsedRealtime() - startedTranslation
                 if (closed.get()) break
                 translation.remember(source, phrase.endMs)
@@ -337,7 +359,7 @@ private class LiveRun(
                 }
                 val cue = LiveCaption(source, title, hit?.speaker, hit?.portrait, hit?.mission, hit?.missionEnglish,
                     hit?.scene, archived != null, System.currentTimeMillis(), complete.startMs, phrase.endMs, sessionTime)
-                player.enqueue(cue, lookupMs, inferenceMs)
+                player.enqueue(cue, lookupMs, inferenceMs, engine)
                 previous = cue
                 if (options.saveHistory) runCatching { history.save(cue) }.onFailure {
                     LiveSession.update(id) { it.copy(note = "Konuşma geçmişi kaydedilemedi.") }
@@ -385,6 +407,7 @@ private class LiveRun(
     override fun close() {
         if (closed.compareAndSet(false, true)) {
             microphone.close()
+            contextual.stop()
             whisper.cancel()
             reviewer.execute {
                 whisper.release()

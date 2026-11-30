@@ -31,7 +31,7 @@ class LiveModelsActivity : Activity() {
         super.onCreate(savedInstanceState)
         settings = LiveSettings(this)
         val (body) = livePage("Yapay Zekâ Modelleri")
-        body.liveAdd(liveText("İlk kullanımda bir konuşma modeli indir. Modeller hazır olduğunda altyazı çevrimdışı çalışır.",
+        body.liveAdd(liveText("İngilizce tanıma ve Türkçe çeviri hazır. Hy-MT2, bazı doğrulanamayan ifadeler için indirilebilir bir çevrimdışı destek modelidir.",
             13, LiveColors.mist), 4)
         auto = liveButton("Otomatik model seçimi", LiveColors.aqua) { settings.setModel("auto"); render() }
         body.liveAdd(auto, 12)
@@ -54,7 +54,12 @@ class LiveModelsActivity : Activity() {
                 LiveModels.download(this, model, replace = LiveModels.available(this, model))
                 render()
             }
-            val select = liveButton("Kullan", LiveColors.aqua) { settings.setModel(model.id); render() }
+            val select = liveButton("Kullan", LiveColors.aqua) {
+                if (model.kind == "translation") settings.setContextualTranslation(!settings.options().contextualTranslation)
+                else settings.setModel(model.id)
+                render()
+            }
+            if (model.assetDirectory != null) download.visibility = View.GONE
             val remove = liveButton("Sil", LiveColors.peach) {
                 AlertDialog.Builder(this).setTitle("Modeli sil")
                     .setMessage(model.title + " cihazdan kaldırılacak.")
@@ -65,12 +70,13 @@ class LiveModelsActivity : Activity() {
                         render()
                     }.setNegativeButton("Vazgeç", null).show()
             }
+            if (model.assetDirectory != null) remove.visibility = View.GONE
             card.liveAdd(liveRow().apply { liveWeight(download); liveWeight(select, 5); liveWeight(remove, 5) }, 8)
             body.liveAdd(card, 10)
             rows.add(ModelRow(model, status, bar, download, select, remove))
         }
         body.liveAdd(liveText("Uygulamayla gelen modeller", 16, LiveColors.white, true), 18)
-        body.liveAdd(liveText("Silero VAD · Konuşmayı algılar\nGTCRN · Ses temizleme\nCED Tiny · Müzikli vokal kontrolü\nWhisper Base.en Q5 · Gerektiğinde ikinci tanıma\nTöz-Çevir-1 Q8 · İngilizce → Türkçe",
+        body.liveAdd(liveText("Silero VAD · Konuşmayı algılar\nTöz-Çevir-1 Q8 · Hızlı çevrimdışı Türkçe\nGTCRN, CED ve Whisper · Zipformer uyumluluk modu",
             13, LiveColors.mist), 7)
         render()
     }
@@ -92,6 +98,7 @@ class LiveModelsActivity : Activity() {
             row.status.text = when {
                 installing -> "İndiriliyor · %" + (status?.percent ?: 0)
                 status?.error != null -> status.error
+                installed && row.model.assetDirectory != null -> "Uygulamada hazır"
                 installed -> "Yüklü · " + row.model.version
                 supported -> "Cihazla uyumlu"
                 else -> "RAM veya işlemci mimarisi uyumsuz"
@@ -101,7 +108,9 @@ class LiveModelsActivity : Activity() {
             row.download.text = if (status?.error != null) "Tekrar dene" else if (installed) "Güncelle" else "İndir"
             row.download.isEnabled = supported && !installing && (!installed || canModify())
             row.select.isEnabled = installed && !installing && supported
-            row.select.isSelected = options.model == row.model.id
+            val translation = row.model.kind == "translation"
+            row.select.isSelected = if (translation) installed && options.contextualTranslation else options.model == row.model.id
+            row.select.text = if (translation) (if (row.select.isSelected) "Devre dışı bırak" else "Etkinleştir") else "Kullan"
             paintLiveButton(row.select, LiveColors.aqua, row.select.isSelected)
             row.remove.isEnabled = installed && !installing && canModify()
             for (button in listOf(row.download, row.select, row.remove)) button.alpha = if (button.isEnabled) 1f else .45f

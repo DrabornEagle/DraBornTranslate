@@ -78,7 +78,7 @@ internal class LiveArchive(private val context: Context) : AutoCloseable {
         }
     }
 
-    fun query(heard: String, options: LiveOptions, reliable: Boolean): ArchiveHit? {
+    fun query(heard: String, options: LiveOptions, reliable: Boolean, exactOnly: Boolean = false): ArchiveHit? {
         val index = missionIndex
         val normalized = LiveLanguage.matchingKey(heard)
         val count = normalized.split(' ').count(String::isNotBlank)
@@ -94,6 +94,7 @@ internal class LiveArchive(private val context: Context) : AutoCloseable {
         val spokenKeys = listOfNotNull(PackKey.keyNumber(heard), PackKey.keyNumber(LiveLanguage.spokenSpelling(heard))).distinct()
         val matched = index?.lookup(normalized, spokenKeys, priority,
             if (priority == established) lastScene else null, if (priority == established) lastOrdinal else -1)
+            ?.takeIf { !exactOnly || it.similarity == 1.0 }
         if (automatic && manual == null && matched != null && count >= 4 && reliable && matched.similarity >= .93) {
             remember(matched.line, normalized, now)
         }

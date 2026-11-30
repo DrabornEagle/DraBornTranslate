@@ -19,6 +19,7 @@ CERT = "2a1caa144d305716f2b60238ddf9cd0114843adf765cf71c829daa7cad3618d5"
 VERSIONS = {
     "0.7.19": ("0.7.18", 36, "159607d79351f16ff40f279cb3e29599242fa3106b88d81847ac1216a972eae4"),
     "0.7.20": ("0.7.19", 37, "fe18cc93cab26923462b5db12b8255e1a3c535050bb5e48dbad9fac006bd08e4"),
+    "0.7.21": ("0.7.20", 38, "ada77f1eb177363609fe2448eb8fd1a0c474c8d30a6d14be86e0c407dd46d010"),
 }
 DEX = re.compile(r"classes(?:[0-9]+)?\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))$", re.I)
@@ -103,11 +104,50 @@ def punctuation_assets(archive, work, overlay):
     return additions
 
 
+def moonshine_assets(args, work, overlay):
+    if args.live_mt_native is None:
+        raise ValueError("Supply the Android arm64 libdraborn_live_mt.so for this release")
+    spec = json.loads((HERE.parent / "v0.7.21/moonshine.json").read_text())
+    assets = "assets/live-audio/"
+    additions = {}
+    for filename, model in spec.items():
+        archive = (args.moonshine_archives or work) / filename
+        if not archive.is_file():
+            with urlopen(model["url"], timeout=120) as stream, archive.open("wb") as output:
+                shutil.copyfileobj(stream, output)
+        with archive.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != model["sha256"]:
+                raise ValueError(f"Unexpected archive checksum: {filename}")
+        models = {entry["name"]: entry for entry in model["files"]}
+        destination = overlay / assets / model["id"]
+        destination.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive, "r|bz2") as bundle:
+            for entry in bundle:
+                name = Path(entry.name).name
+                if not entry.isfile() or name not in models:
+                    continue
+                with bundle.extractfile(entry) as source, (destination / name).open("wb") as output:
+                    shutil.copyfileobj(source, output)
+        for name, details in models.items():
+            path = assets + model["id"] + "/" + name
+            additions[path] = details["sha256"]
+    files = {assets + name: HERE.parents[1] / "app/src/main" / assets / name for name in
+             ("models.json", "LIVE-MODELS-NOTICE", "HY-MT2-LICENSE", "LLAMA-CPP-LICENSE")}
+    files["lib/arm64-v8a/libdraborn_live_mt.so"] = args.live_mt_native
+    for name, source in files.items():
+        destination = overlay / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        with destination.open("rb") as stream:
+            additions[name] = file_digest(stream, "sha256").hexdigest()
+    return additions
+
+
 def assemble(base, output, overlay, target, additions):
     manifest = "AndroidManifest.xml"
     old_version, old_code, _ = VERSIONS[target]
     with ZipFile(base) as original:
-        removals = [name for name in original.namelist() if SIGNATURE.fullmatch(name)]
+        removals = [name for name in original.namelist() if SIGNATURE.fullmatch(name) or name in additions]
         changed = [manifest]
         (overlay / manifest).write_bytes(manifest_version(original.read(manifest), old_version, target, old_code, old_code + 1))
         removals.extend(name for name in original.namelist() if DEX.fullmatch(name) and not (overlay / name).is_file())
@@ -122,7 +162,13 @@ def assemble(base, output, overlay, target, additions):
     run("zip", "-q", "-d", output, manifest, *removals)
     run("zip", "-q", "-X", "-4", output, *changed, cwd=overlay)
     if additions:
-        run("zip", "-q", "-X", "-0", output, *additions, cwd=overlay)
+        if target == "0.7.21":
+            native = [name for name in additions if name.startswith("lib/")]
+            models = [name for name in additions if not name.startswith("lib/")]
+            run("zip", "-q", "-X", "-4", output, *models, cwd=overlay)
+            run("zip", "-q", "-X", "-0", output, *native, cwd=overlay)
+        else:
+            run("zip", "-q", "-X", "-0", output, *additions, cwd=overlay)
 
 
 def sign(keys, aligned, signed, tools, work):
@@ -154,7 +200,7 @@ def check(base, result, tools, target, additions):
             raise ValueError("The ZIP structure is invalid")
         for info in original.infolist():
             name = info.filename
-            if not (SIGNATURE.fullmatch(name) or DEX.fullmatch(name) or name == "AndroidManifest.xml"):
+            if not (SIGNATURE.fullmatch(name) or DEX.fullmatch(name) or name == "AndroidManifest.xml" or name in additions):
                 if apk.getinfo(name).CRC != info.CRC:
                     raise ValueError(f"Unexpected change to {name}")
         for name, expected in additions.items():
@@ -174,7 +220,11 @@ def main(args):
         work = Path(directory)
         plain, aligned, signed = (work / name for name in ("plain.apk", "aligned.apk", "signed.apk"))
         overlay = compile_overlay(args, work)
-        additions = punctuation_assets(args.punctuation_archive, work, overlay) if args.target == "0.7.20" else {}
+        additions = {}
+        if args.target == "0.7.20":
+            additions = punctuation_assets(args.punctuation_archive, work, overlay)
+        elif args.target == "0.7.21":
+            additions = moonshine_assets(args, work, overlay)
         assemble(args.base, plain, overlay, args.target, additions)
         run(args.android_tools / "zipalign", "-f", "-P", 16, "4", plain, aligned)
         output = aligned
@@ -196,4 +246,6 @@ if __name__ == "__main__":
     parser.add_argument("--keystore-zip", type=Path)
     parser.add_argument("--target", choices=VERSIONS, default="0.7.19")
     parser.add_argument("--punctuation-archive", type=Path)
+    parser.add_argument("--moonshine-archives", type=Path)
+    parser.add_argument("--live-mt-native", type=Path)
     main(parser.parse_args())

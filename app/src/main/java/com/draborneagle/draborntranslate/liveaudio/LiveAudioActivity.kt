@@ -275,6 +275,7 @@ class LiveAudioActivity : Activity() {
         missionButton?.isSelected = settings.options().automaticMission
         if (diagnostics) tech?.text = buildList {
             if (state.activeModel.isNotBlank()) add(state.activeModel)
+            if (state.activeTranslation.isNotBlank()) add("Çeviri motoru · " + state.activeTranslation)
             if (state.source.isNotBlank()) add(state.source)
             state.onsetMs?.let { add("Konuşma algılama · " + it + " ms") }
             state.firstPartialMs?.let { add("İlk İngilizce metin · " + it + " ms") }
@@ -339,7 +340,7 @@ class LiveAudioActivity : Activity() {
     private fun launch(action: String) {
         if (action != LiveAudioService.CALIBRATE && LiveModels.choose(this, settings.options()) == null) {
             AlertDialog.Builder(this).setTitle("Konuşma modeli gerekli")
-                .setMessage("İlk kullanım için Zipformer Kompakt modelini indir. Kurulumdan sonra altyazı çevrimdışı çalışır.")
+                .setMessage("Moonshine konuşma modeli açılamadı. Yapay Zekâ Modelleri ekranından cihaz uyumluluğunu kontrol et.")
                 .setPositiveButton("Yapay Zekâ Modelleri") { _, _ -> models() }
                 .setNegativeButton("Geri", null).show()
             return

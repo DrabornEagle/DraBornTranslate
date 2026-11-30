@@ -7,7 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 
 internal class CaptionQueue(private val context: Context, private val run: Long, private val settings: LiveSettings) : AutoCloseable {
-    private data class Page(val cue: LiveCaption, val first: Boolean, val lookupMs: Long, val inferenceMs: Long)
+    private data class Page(val cue: LiveCaption, val first: Boolean, val lookupMs: Long, val inferenceMs: Long, val engine: String)
     private val main = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Page>()
     private var opened = 0L
@@ -17,7 +17,7 @@ internal class CaptionQueue(private val context: Context, private val run: Long,
     @Volatile private var closed = false
     private val next = Runnable(::advance)
 
-    fun enqueue(cue: LiveCaption, archiveMs: Long, inferenceMs: Long) = main.post {
+    fun enqueue(cue: LiveCaption, archiveMs: Long, inferenceMs: Long, engine: String) = main.post {
         if (closed) return@post
         val style = settings.caption()
         val metrics = context.resources.displayMetrics
@@ -26,7 +26,8 @@ internal class CaptionQueue(private val context: Context, private val run: Long,
         val limit = (style.maxLines * line).toInt().coerceIn(14, 145)
         val pages = pages(cue.turkish, limit)
         val englishPages = if (pages.size == 1) listOf(cue.english) else pages(cue.english, limit)
-        while (queue.count { it.first } >= 2) {
+        val now = SystemClock.elapsedRealtime()
+        while (queue.isNotEmpty() && (queue.count { it.first } >= 4 || now - queue.first().cue.endMs > 4200L)) {
             val older = queue.first().cue.startMs
             var skipped = false
             while (queue.firstOrNull()?.cue?.startMs == older) {
@@ -36,7 +37,7 @@ internal class CaptionQueue(private val context: Context, private val run: Long,
         }
         pages.forEachIndexed { index, piece ->
             queue.addLast(Page(cue.copy(turkish = piece, english = englishPages.getOrNull(index).orEmpty()),
-                index == 0, archiveMs, inferenceMs))
+                index == 0, archiveMs, inferenceMs, engine))
         }
         schedule()
     }
@@ -64,6 +65,7 @@ internal class CaptionQueue(private val context: Context, private val run: Long,
             state.copy(caption = page.cue, visibleUntil = finish,
                 mission = page.cue.mission ?: state.mission, missionEnglish = page.cue.missionEnglish ?: state.missionEnglish,
                 scene = page.cue.scene ?: state.scene, archiveMs = page.lookupMs, inferenceMs = page.inferenceMs,
+                activeTranslation = page.engine,
                 fromStartMs = if (page.first) now - page.cue.startMs else state.fromStartMs,
                 fromEndMs = if (page.first) now - page.cue.endMs else state.fromEndMs,
                 note = if (state.status == LiveStatus.LISTENING) "" else state.note)
