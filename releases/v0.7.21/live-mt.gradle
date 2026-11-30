@@ -55,8 +55,12 @@ def prepareLiveMt = tasks.register('prepareLiveMt') {
             into temporaryDir
         }
         def ndk = new File(sdkDirectory.get().asFile, 'ndk/' + ndkRevision)
-        exec {
+        def compiled = project.providers.exec {
             commandLine 'bash', new File(releaseDir, 'build-live-mt.sh'), source, ndk, nativeTarget, destination
+            ignoreExitValue = true
+        }
+        if (compiled.result.get().exitValue != 0) {
+            throw new GradleException(compiled.standardOutput.asText.get() + "\n" + compiled.standardError.asText.get())
         }
     }
 }
