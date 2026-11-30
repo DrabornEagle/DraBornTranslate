@@ -347,7 +347,7 @@ private class LiveRun(
                     if (closed.get()) return@execute
                     // The main queue keeps later subtitles moving while uncertain audio is checked.
                     if (verified == null) reject()
-                    else if (SystemClock.elapsedRealtime() - phrase.endMs > 4500L || pending.isNotEmpty()) skip()
+                    else if (pending.isNotEmpty()) skip()
                     else offer(phrase.copy(text = verified, raw = FloatArray(0), reviewed = true))
                 } catch (_: Exception) {
                     if (!closed.get()) reject()
@@ -419,7 +419,8 @@ private class WhisperVerifier(private val context: Context) {
                 new
             }
         }
-        val response = runCatching { WhisperClipNative.read(active, audio, 1) }.getOrNull() ?: return null
+        val threads = if (Runtime.getRuntime().availableProcessors() >= 6) 2 else 1
+        val response = runCatching { WhisperClipNative.read(active, audio, threads) }.getOrNull() ?: return null
         return LiveLanguage.clean(response.toString(Charsets.UTF_8).lineSequence().mapNotNull {
             it.split('\t', limit = 3).getOrNull(2)?.trim()
         }.joinToString(" "))

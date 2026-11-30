@@ -50,6 +50,18 @@ class LiveAudioRegressionTest {
         assertEquals("Peşimizdeler.", engine.translate("We got heat on us", null, 20_000L))
     }
 
+    @Test fun ambiguousGamePhrasesAreClarifiedBeforeInference() {
+        val inputs = mutableListOf<String>()
+        val engine = ContextTranslation(LiveMode.BALANCED) { text, _ -> inputs.add(text); "Çeviri." }
+        engine.translate("They charged me 500 bucks, not 50.", null, 0L)
+        engine.translate("Can we still cut through the back alley?", null, 1000L)
+        engine.translate("The guard is on his way.", "Cezaevi", 2000L)
+        assertTrue(inputs[0].contains("made me pay 500"))
+        assertTrue(inputs[0].contains("not 50"))
+        assertTrue(inputs[1].contains("go through the back alley"))
+        assertFalse(inputs[2].contains("security guard"))
+    }
+
     @Test fun backlogUsesTheFastDecoderAndNormalLinesReuseTheCache() {
         val widths = mutableListOf<Int>()
         val engine = ContextTranslation(LiveMode.BALANCED) { _, width ->

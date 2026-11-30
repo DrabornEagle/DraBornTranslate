@@ -37,7 +37,6 @@ internal data class SpeechPhrase(
     val endMs: Long,
     val strongFrames: Int,
     val voicedFrames: Int,
-    val clippedFrames: Int,
     val peakVoice: Float,
     val continuation: Boolean,
     val reviewed: Boolean = false,
@@ -184,8 +183,7 @@ internal class StreamingSpeech(
                 else FloatArray(audio.size * LIVE_FRAME_SIZE).also { out ->
                     audio.forEachIndexed { index, sample -> sample.leveled.copyInto(out, index * LIVE_FRAME_SIZE) }
                 }
-                output(SpeechPhrase(text, probability, raw, firstVoice, endVoice, strong, voiced,
-                    audio.count { it.frame.clipped }, peakVoice, continued))
+                output(SpeechPhrase(text, probability, raw, firstVoice, endVoice, strong, voiced, peakVoice, continued))
             }
             if (rollsOver) current.takeLast(7).forEach { sample ->
                 if (sample.frame.startMs > endVoice - 230) addRewind(sample)
@@ -237,7 +235,8 @@ internal class StreamingSpeech(
     }
 
     companion object {
-        private val tailPadding = FloatArray(4800)
+        // The compact Zipformer's last encoder block can still hold the last spoken word.
+        private val tailPadding = FloatArray(8000)
 
         private fun stableWords(previous: String, current: String): String =
             previous.split(' ').zip(current.split(' ')).takeWhile { (a, b) -> a == b }

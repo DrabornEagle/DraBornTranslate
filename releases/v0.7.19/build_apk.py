@@ -46,7 +46,7 @@ def compile_overlay(args, work):
     stdlib = args.kotlin_libs / "kotlin-stdlib-2.0.21.jar"
     run("java", "-cp", args.kotlin_libs / "*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
         "-no-stdlib", "-no-reflect", "-Xskip-metadata-version-check", "-Xfriend-paths=" + ",".join(map(str, jars)),
-        "-module-name", "app", "-jvm-target", "1.8", "-classpath",
+        "-module-name", "DraBornTranslate_app_release", "-jvm-target", "1.8", "-classpath",
         os.pathsep.join(map(str, [stdlib, args.android_jar, *jars])), "-d", classes,
         SOURCE / "GameTranslatorEngine.kt", SOURCE / "TozTranslationModel.kt", *sorted((SOURCE / "liveaudio").glob("*.kt")))
     payload = work / "overlay.jar"

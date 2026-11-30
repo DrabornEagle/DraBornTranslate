@@ -117,7 +117,7 @@ internal class ContextTranslation(private val mode: LiveMode, inference: (String
         val literalForest = forestTerms.containsMatchIn(environment)
         val topical = contextualPhrases(text, police, literalForest)
         if (topical != null) return topical
-        val adjusted = if (police) english.replace(policeSlang, "the police") else english
+        val adjusted = rewriteDialogue(english, police, prisonTerms.containsMatchIn(environment + " " + text))
         val input = spokenPunctuation(adjusted)
         val previous = recent.lastOrNull()?.english?.let(::spokenPunctuation)
             ?.takeIf { DialogueContext.mightNeedPrevious(input) }
@@ -135,6 +135,16 @@ internal class ContextTranslation(private val mode: LiveMode, inference: (String
     private fun spokenPunctuation(text: String): String {
         if (text.lastOrNull() in listOf('.', '?', '!')) return text
         return text + if (questionStart.containsMatchIn(text)) "?" else "."
+    }
+
+    private fun rewriteDialogue(text: String, police: Boolean, prison: Boolean): String {
+        val plain = (if (police) text.replace(policeSlang, "the police") else text)
+            .replace(chargedAnAmount, "made $1 pay ")
+            .replace(alleyShortcut, "go through ")
+            .replace(routeTurn, "turn back")
+            .replace(beingWatched, "they are watching us")
+        val words = if (prison) plain else plain.replace(securityGuard, "$1 security guard")
+        return words.replaceFirstChar { if (text.first().isUpperCase()) it.uppercaseChar() else it }
     }
 
     private fun contextualPhrases(normal: String, police: Boolean, literalForest: Boolean): String? = when (normal) {
@@ -168,7 +178,18 @@ internal class ContextTranslation(private val mode: LiveMode, inference: (String
     companion object {
         private val policeTerms = Regex("\\b(police|cops|cop|sheriff|sirens|law|polis|chase)\\b")
         private val forestTerms = Regex("\\b(forest|woodland|trees|trail|orman|ağaç)\\b")
-        private val policeSlang = Regex("\\b(?:the heat|five[- ]o)\\b", RegexOption.IGNORE_CASE)
+        private val prisonTerms = Regex("\\b(prison|jail|inmate|warden|cezaevi|hapishane|mahkum)\\b")
+        private val policeSlang = Regex("\\b(?:five[- ]o|the heat(?= is (?:coming|after us|closing in)))\\b",
+            RegexOption.IGNORE_CASE)
+        private val chargedAnAmount = Regex(
+            "\\bcharged (me|you|him|her|us|them) (?=(?:about |only |another )?(?:[\\p{Sc}]?\\s*\\d|" +
+                "(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|a hundred)\\b))", RegexOption.IGNORE_CASE,
+        )
+        private val alleyShortcut = Regex("\\bcut through (?=(?:the|that|this) (?:back alley|alley|parking lot|park|woods)\\b)",
+            RegexOption.IGNORE_CASE)
+        private val routeTurn = Regex("\\bturn around(?= before (?:you |we )?(?:cross|reach|get to)\\b)", RegexOption.IGNORE_CASE)
+        private val beingWatched = Regex("\\bthey(?:'ve got| have(?: got)?| got) eyes on us\\b", RegexOption.IGNORE_CASE)
+        private val securityGuard = Regex("\\b(the|a|that) guard\\b", RegexOption.IGNORE_CASE)
         private val questionStart = Regex(
             "^(?:(?:do|does|did|can|could|would|will|should|is|are|were)\\s+(?:i|it|you|he|she|they|we|there|the|this|that)\\b|" +
                 "(?:what|where|who|which|why|when|how)\\s+)", RegexOption.IGNORE_CASE,
