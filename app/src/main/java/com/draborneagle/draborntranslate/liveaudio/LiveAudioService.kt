@@ -174,6 +174,7 @@ private class LiveRun(
     private val archive = LiveArchive(context)
     private val whisper = WhisperVerifier(context)
     private val music = LiveMusicGate(context)
+    private val punctuation = DialoguePunctuation(context)
     private val player = CaptionQueue(context, id, settings)
     private val microphone = LiveMicrophone(context) { source, message ->
         if (source == null && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -218,6 +219,8 @@ private class LiveRun(
                         translate()
                     } catch (error: Exception) {
                         if (!closed.get()) failure(error.localizedMessage ?: "Çeviri işleyicisi durdu.")
+                    } finally {
+                        punctuation.close()
                     }
                 }, "DraBorn-live-translation").also { it.start() }
                 microphone.start(initial.microphone?.source)
@@ -277,14 +280,21 @@ private class LiveRun(
     }
 
     private fun translate() {
-        val translation = ContextTranslation(initial.mode) { text, width ->
+        val translation = ContextTranslation(initial.mode, punctuation::restore) { text, width ->
             GameTranslatorEngine.liveConsoleTranslation(context, text, width)
         }
+        val utterances = SpokenUtterances()
         var previous: LiveCaption? = null
         LiveHistory(context).use { history ->
             while (!closed.get()) {
-                val phrase = pending.poll(160, TimeUnit.MILLISECONDS) ?: continue
+                val phrase = pending.poll(160, TimeUnit.MILLISECONDS)
                 val now = SystemClock.elapsedRealtime()
+                if (phrase == null) {
+                    utterances.expire(now, LiveSession.value.voice)
+                    val expired = utterances.takeRejected()
+                    if (expired > 0) LiveSession.update(id) { it.copy(filtered = it.filtered + expired) }
+                    continue
+                }
                 val age = now - phrase.endMs
                 // A valid line can still catch up when it is the only line waiting.
                 if (phrase.endMs <= (previous?.endMs ?: 0L) || (age > 3300L && pending.isNotEmpty())) {
@@ -293,16 +303,19 @@ private class LiveRun(
                 }
                 val english = LiveLanguage.clean(phrase.text)
                 if (english == null || (!phrase.reviewed &&
-                        !SpeechEvidence.recognized(english, phrase.probability, phrase.voicedFrames, phrase.strongFrames, phrase.peakVoice))) {
+                        (phrase.brokenStart || !SpeechEvidence.recognized(english, phrase.probability, phrase.voicedFrames,
+                            phrase.strongFrames, phrase.peakVoice)))) {
                     review(phrase, age)
                     continue
                 }
                 LiveSession.update(id) { it.copy(recognized = it.recognized + 1) }
-                var source = english
-                if (phrase.continuation && previous != null) {
-                    source = trimOverlap(previous.english, source)
-                    if (source.isBlank()) continue
-                }
+                val complete = utterances.accept(english, phrase.startMs, phrase.endMs, phrase.continuation, phrase.cutOff)
+                val expired = utterances.takeRejected()
+                if (expired > 0) LiveSession.update(id) { it.copy(filtered = it.filtered + expired) }
+                if (complete == null) continue
+                val source = if (phrase.continuation && !complete.joined && previous != null)
+                    DialogueEvidence.trimOverlap(previous.english, complete.text) else complete.text
+                if (source.isBlank()) continue
                 val reliable = SpeechEvidence.mayUpdateMission(phrase.probability, phrase.strongFrames, phrase.peakVoice)
                 val options = settings.options()
                 val startedLookup = SystemClock.elapsedRealtime()
@@ -310,18 +323,20 @@ private class LiveRun(
                 val lookupMs = SystemClock.elapsedRealtime() - startedLookup
                 if (closed.get()) break
                 val startedTranslation = SystemClock.elapsedRealtime()
-                val title = hit?.turkish ?: runCatching {
-                    translation.translate(source, hit?.scene, phrase.startMs, pending.isNotEmpty())
+                val meaning = LiveMeaning(source)
+                val archived = hit?.turkish?.takeIf(meaning::accepts)
+                val title = archived ?: runCatching {
+                    translation.translate(source, hit?.scene, complete.startMs)
                 }.getOrNull()
                 val inferenceMs = SystemClock.elapsedRealtime() - startedTranslation
                 if (closed.get()) break
+                translation.remember(source, phrase.endMs)
                 if (title.isNullOrBlank()) {
-                    LiveSession.update(id) { it.copy(note = "Türkçe çeviri hazırlanamadı.") }
+                    reject()
                     continue
                 }
-                translation.remember(source, phrase.endMs)
                 val cue = LiveCaption(source, title, hit?.speaker, hit?.portrait, hit?.mission, hit?.missionEnglish,
-                    hit?.scene, hit?.turkish != null, System.currentTimeMillis(), phrase.startMs, phrase.endMs, sessionTime)
+                    hit?.scene, archived != null, System.currentTimeMillis(), complete.startMs, phrase.endMs, sessionTime)
                 player.enqueue(cue, lookupMs, inferenceMs)
                 previous = cue
                 if (options.saveHistory) runCatching { history.save(cue) }.onFailure {
@@ -358,15 +373,6 @@ private class LiveRun(
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             reviewing.set(false)
         }
-    }
-
-    private fun trimOverlap(previous: String, text: String): String {
-        val current = text.split(' ')
-        val before = previous.split(' ')
-        val overlap = (minOf(4, current.size, before.size) downTo 2).firstOrNull { size ->
-            LiveLanguage.key(before.takeLast(size).joinToString(" ")) == LiveLanguage.key(current.take(size).joinToString(" "))
-        } ?: 0
-        return current.drop(overlap).joinToString(" ")
     }
 
     private fun canVerify(thermal: Int, delay: Long): Boolean {

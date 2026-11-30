@@ -107,9 +107,12 @@ internal class LiveArchive(private val context: Context) : AutoCloseable {
             lastScene = verifiedMission.scene
             activeWhen = now
         }
-        val translated = row?.turkish?.takeIf { reliable && matched.similarity >= .92 }
-            ?: row?.sourceKey?.takeIf { reliable && matched.similarity >= .93 }?.let(::translated)
-            ?: spokenKeys.firstNotNullOfOrNull { key -> if (count >= 3 && reliable) translated(key) else null }
+        val translated = if (reliable) {
+            row?.turkish?.takeIf { matched.similarity == 1.0 }
+                ?: spokenKeys.firstNotNullOfOrNull { key -> if (count >= 3) translated(key) else null }
+                ?: row?.turkish
+                ?: row?.sourceKey?.let(::translated)
+        } else null
         if (translated == null && verifiedMission == null) return null
         val speaker = verifiedMission?.speaker?.takeIf { verifiedMission.scene != null }
         return ArchiveHit(
@@ -292,12 +295,11 @@ private class MissionIndex(context: Context, val catalog: GtaMissionCatalog, can
         val choices = if (direct.isNotEmpty()) direct else queryTerms.asSequence().mapNotNull(inverted::get)
             .filter { it.size <= 1200 }.sortedBy(List<Int>::size).take(5)
             .flatten().distinct().take(400).map(rows::get).toList()
-        val negation = protectedWords.any(queryTerms::contains)
         val hits = choices.mapNotNull { row ->
             val candidate = row.words
             val clean = if (row.sourceKey != null && row.sourceKey in keys) 1.0 else {
-                if (candidate == null || candidate.size < 5 || protectedWords.any(candidate::contains) != negation) return@mapNotNull null
-                LiveLanguage.similarity(words, candidate)
+                if (candidate == null || !DialogueEvidence.sameArchiveWords(words, candidate)) return@mapNotNull null
+                .98
             }
             val inContext = row.mission.id == mission
             if (clean < if (inContext) .92 else .96) return@mapNotNull null
@@ -332,6 +334,5 @@ private class MissionIndex(context: Context, val catalog: GtaMissionCatalog, can
 
     companion object {
         private val ignoredWords = LiveLanguage.tokenKeys("the and you that was for not with from have this get are but your all").toSet()
-        private val protectedWords = LiveLanguage.tokenKeys("not never no nothing nobody neither").toSet()
     }
 }

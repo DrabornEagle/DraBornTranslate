@@ -40,6 +40,8 @@ internal data class SpeechPhrase(
     val peakVoice: Float,
     val continuation: Boolean,
     val reviewed: Boolean = false,
+    val brokenStart: Boolean = false,
+    val cutOff: Boolean = false,
 )
 
 internal data class SpeechProgress(
@@ -144,9 +146,17 @@ internal class StreamingSpeech(
                 } else if (text.isNotEmpty() && frame.startMs - newTextTime >= 210) steadyText = text
             }
             val words = steadyText.split(' ').count(String::isNotEmpty)
-            val breakNotice = span >= 1550 && silence >= 128 && words >= 5
-            val deadline = options.mode.maxPhraseMs - if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) 450 else 0
-            val closingSilence = options.mode.silenceMs + if (lastText.isEmpty() && voiced >= 4) 64 else 0
+            val incomplete = DialogueEvidence.needsEnding(lastText)
+            val condition = DialogueEvidence.startsCondition(lastText)
+            val breakNotice = span >= 1550 && silence >= 128 && words >= 5 && !incomplete && !condition
+            val deadline = options.mode.maxPhraseMs + if ((incomplete || condition) && !congested &&
+                thermal < PowerManager.THERMAL_STATUS_SEVERE) 1150 else 0
+            val closingSilence = options.mode.silenceMs + when {
+                incomplete -> 220
+                condition -> 144
+                lastText.isEmpty() && voiced >= 4 -> 64
+                else -> 0
+            }
             if (silence >= closingSilence || breakNotice || span >= deadline) {
                 val rollsOver = silence < 112 && span >= deadline
                 finalize(openStream, rollsOver)
@@ -179,11 +189,14 @@ internal class StreamingSpeech(
                 ?.let { exp(it.average()).toFloat().coerceIn(0f, 1f) }
             if (voiced >= 2 && (text.isNotBlank() || voiced >= 4 && peakVoice >= .37f)) {
                 val audio = current.takeWhile { it.frame.startMs <= endVoice + 95 }
-                val raw = if (SpeechEvidence.recognized(LiveLanguage.clean(text), probability, voiced, strong, peakVoice)) FloatArray(0)
+                val clean = LiveLanguage.clean(text)
+                val broken = DialogueEvidence.brokenStart(clean, result.tokens.firstOrNull())
+                val raw = if (!broken && SpeechEvidence.recognized(clean, probability, voiced, strong, peakVoice)) FloatArray(0)
                 else FloatArray(audio.size * LIVE_FRAME_SIZE).also { out ->
                     audio.forEachIndexed { index, sample -> sample.leveled.copyInto(out, index * LIVE_FRAME_SIZE) }
                 }
-                output(SpeechPhrase(text, probability, raw, firstVoice, endVoice, strong, voiced, peakVoice, continued))
+                output(SpeechPhrase(text, probability, raw, firstVoice, endVoice, strong, voiced, peakVoice, continued,
+                    brokenStart = broken, cutOff = rollsOver))
             }
             if (rollsOver) current.takeLast(7).forEach { sample ->
                 if (sample.frame.startMs > endVoice - 230) addRewind(sample)

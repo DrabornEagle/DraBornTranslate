@@ -93,12 +93,19 @@ internal object LiveLanguage {
     }
 }
 
-internal class ContextTranslation(private val mode: LiveMode, inference: (String, Int) -> String?) {
-    private val fast = GameTranslationPipeline(packLookup = { null }) { inference(it, 1) }
-    private val balanced = GameTranslationPipeline(packLookup = { null }) { inference(it, 2) }
-    private val quality = GameTranslationPipeline(packLookup = { null }) { inference(it, 4) }
+internal class ContextTranslation(
+    mode: LiveMode,
+    private val punctuate: (String) -> String = { it },
+    inference: (String, Int) -> String?,
+) {
+    private val width = when (mode) {
+        LiveMode.FAST -> 2
+        LiveMode.BALANCED -> 3
+        LiveMode.QUALITY -> 4
+    }
+    private val pipeline = GameTranslationPipeline(packLookup = { null }) { inference(it, width) }
     private data class Line(val english: String, val endMs: Long)
-    private data class Key(val previous: String?, val input: String, val reduced: Boolean)
+    private data class Key(val previous: String?, val input: String)
     private val prior = ArrayDeque<Line>()
     private val cache = object : LinkedHashMap<Key, String>(128, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, String>?): Boolean = size > 128
@@ -109,45 +116,83 @@ internal class ContextTranslation(private val mode: LiveMode, inference: (String
         prior.addLast(Line(english, endMs))
     }
 
-    fun translate(english: String, scene: String?, startMs: Long, backlog: Boolean = false): String? {
+    fun translate(english: String, scene: String?, startMs: Long): String? {
         val text = LiveLanguage.matchingKey(english)
         val recent = prior.filter { startMs - it.endMs <= 12_000L }
-        val environment = LiveLanguage.key((listOfNotNull(scene) + recent.map(Line::english)).joinToString(" "))
+        val environment = LiveLanguage.key((listOfNotNull(scene) + recent.map(Line::english) + english).joinToString(" "))
         val police = policeTerms.containsMatchIn(environment)
         val literalForest = forestTerms.containsMatchIn(environment)
-        val topical = contextualPhrases(text, police, literalForest)
+        val previousLine = recent.lastOrNull()?.english
+        val topical = contextualPhrases(text, police, literalForest, environment, previousLine)
         if (topical != null) return topical
-        val adjusted = rewriteDialogue(english, police, prisonTerms.containsMatchIn(environment + " " + text))
+        if (LiveLanguage.properNames.any { LiveLanguage.key(it) == text }) return english
+        val adjusted = rewriteDialogue(restorePunctuation(english), environment, police)
         val input = spokenPunctuation(adjusted)
-        val previous = recent.lastOrNull()?.english?.let(::spokenPunctuation)
-            ?.takeIf { DialogueContext.mightNeedPrevious(input) }
-        val reduced = mode == LiveMode.FAST || backlog
-        val key = Key(previous, input, reduced)
-        val pipeline = when {
-            reduced -> fast
-            mode == LiveMode.QUALITY -> quality
-            else -> balanced
-        }
+        val previous = previousLine?.takeIf { DialogueContext.mightNeedPrevious(input) }
+            ?.let(::restorePunctuation)?.let(::spokenPunctuation)
+        val key = Key(previous, input)
+        val meaning = LiveMeaning(english)
         return cache[key] ?: pipeline.translate(TranslationInput(input, previousSubtitle = previous)).text
-            ?.trim()?.takeIf { it.isNotBlank() && it.any(Char::isLetter) }?.also { cache[key] = it }
+            ?.trim()?.takeIf(meaning::accepts)?.let(::capitalizeSentences)?.also { cache[key] = it }
+    }
+
+    private fun restorePunctuation(text: String): String {
+        val proposed = punctuate(text).trim()
+        // The punctuation model can adjust case and pauses. The recognized words are authoritative.
+        return if (LiveLanguage.key(proposed) == LiveLanguage.key(text)) LiveLanguage.clean(proposed) ?: text else text
     }
 
     private fun spokenPunctuation(text: String): String {
-        if (text.lastOrNull() in listOf('.', '?', '!')) return text
-        return text + if (questionStart.containsMatchIn(text)) "?" else "."
+        val line = text.trimEnd(',', ';', ':', ' ')
+        if (emphaticRefusal.containsMatchIn(line)) return line.trimEnd('?', '.', '!') + "!"
+        if (DialogueEvidence.startsCondition(line) && ',' in line) return line.trimEnd('?', '.', '!') + "."
+        if (line.lastOrNull() in listOf('.', '?', '!')) return line
+        return line + if (questionStart.containsMatchIn(line)) "?" else "."
     }
 
-    private fun rewriteDialogue(text: String, police: Boolean, prison: Boolean): String {
+    private fun rewriteDialogue(text: String, environment: String, police: Boolean): String {
         val plain = (if (police) text.replace(policeSlang, "the police") else text)
             .replace(chargedAnAmount, "made $1 pay ")
             .replace(alleyShortcut, "go through ")
             .replace(routeTurn, "turn back")
             .replace(beingWatched, "they are watching us")
-        val words = if (prison) plain else plain.replace(securityGuard, "$1 security guard")
-        return words.replaceFirstChar { if (text.first().isUpperCase()) it.uppercaseChar() else it }
+            .replace(paymentContrast, "$1, not $2")
+            .replace(amountInBucks, "$1 dollars")
+            .replace(twoDirections, "$1. $2")
+            .replace(commandAfterStatement, "$1. ")
+            .replace(checkQuestion, "Are you sure ")
+            .replace(thinkQuestion, "Do you think ")
+            .replace(holdupQuestion, "What is taking so long?")
+            .replace(beforeDark, "before it gets dark")
+            .replace(engineFailure, "$1 does not start")
+            .replace(nextTo, "$1 next to the ")
+            .replace(takeTheRap, "$1 the blame")
+            .replace(tryingToPlay, "trying to trick $1")
+            .replace(leaveMeAlone) { if (it.groupValues[1].equals("my", true)) "stop bothering me" else "stop bothering us" }
+            .replace(layLow, "stay out of sight")
+            .replace(sunrise, "the sun is rising")
+            .replace(dealWithdrawal, "$1 backed out of the deal")
+            .replace(outsideBack, " $1 behind the building")
+            .replace(warrant, "an arrest warrant for $1")
+            .replace(saidEllipsis, "$1. $3 $2")
+        val chase = if (police) plain.replace(lostTail, "got away from the person following us") else plain
+        val words = if (prisonTerms.containsMatchIn(environment)) chase else chase.replace(securityGuard, "$1 security guard")
+        val question = (checkQuestion.containsMatchIn(text) || thinkQuestion.containsMatchIn(text)) &&
+            words.dropLast(1).none { it in ".?!" }
+        val corrected = if (question) words.trimEnd('.', '?', '!') + "?" else words
+        return corrected.replaceFirstChar { if (text.first().isUpperCase()) it.uppercaseChar() else it }
     }
 
-    private fun contextualPhrases(normal: String, police: Boolean, literalForest: Boolean): String? = when (normal) {
+    private fun capitalizeSentences(text: String): String {
+        val capitalized = text.replaceFirstChar { it.titlecase(turkish) }
+        return sentenceInitial.replace(capitalized) { match ->
+            match.groupValues[1] + match.groupValues[2].uppercase(turkish)
+        }
+    }
+
+    private fun contextualPhrases(
+        normal: String, police: Boolean, literalForest: Boolean, environment: String, previous: String?,
+    ): String? = when (normal) {
         "what s good", "what s up" -> "N’aber?"
         "you good", "are you good", "you all right", "are you all right", "you alright" -> "İyi misin?"
         "where you at", "where are you at" -> "Neredesin?"
@@ -159,13 +204,20 @@ internal class ContextTranslation(private val mode: LiveMode, inference: (String
         "let s bounce" -> "Hadi gidelim."
         "hold up", "wait up", "hang on" -> "Bir dakika."
         "heads up", "look out" -> "Dikkat!"
-        "get down" -> "Yere yat!"
+        "get down" -> when {
+            shots.containsMatchIn(environment) -> "Yere yat!"
+            elevation.containsMatchIn(environment) -> "Aşağı in."
+            else -> "Eğil!"
+        }
         "back off" -> "Geri çekil!"
         "floor it" -> "Gaza bas!"
         "my bad" -> "Benim hatam."
         "i got to go", "i gotta go" -> "Gitmem lazım."
         "no way" -> "Yok artık!"
         "do not bullshit me", "don t bullshit me" -> "Bana palavra sıkma."
+        "do not get cute with me", "don t get cute with me" -> "Bana numara yapma."
+        "i am good" -> if (previous?.let { offer.containsMatchIn(it) } == true) "Sağ ol, gerek yok." else null
+        "he s clean", "she s clean" -> if (drugScreen.containsMatchIn(environment)) "Testi temiz çıktı." else null
         "we got heat on us", "we have heat on us" -> if (police) "Polis peşimize düştü." else "Peşimizdeler."
         "this ain t worth the trouble", "this ai not worth the trouble", "this is not worth the trouble" ->
             "Bunun için başımızı belaya sokmaya değmez."
@@ -176,9 +228,11 @@ internal class ContextTranslation(private val mode: LiveMode, inference: (String
     }
 
     companion object {
-        private val policeTerms = Regex("\\b(police|cops|cop|sheriff|sirens|law|polis|chase)\\b")
-        private val forestTerms = Regex("\\b(forest|woodland|trees|trail|orman|ağaç)\\b")
+        private val policeTerms = Regex("\\b(police|cops|cop|sheriff|sirens|polis|chase)\\b")
+        private val forestTerms = Regex("\\b(forest|woodland|trees|trail|orman|agac)\\b")
         private val prisonTerms = Regex("\\b(prison|jail|inmate|warden|cezaevi|hapishane|mahkum)\\b")
+        private val turkish = Locale.forLanguageTag("tr-TR")
+        private val sentenceInitial = Regex("""([.!?]\s+)(\p{Ll})""")
         private val policeSlang = Regex("\\b(?:five[- ]o|the heat(?= is (?:coming|after us|closing in)))\\b",
             RegexOption.IGNORE_CASE)
         private val chargedAnAmount = Regex(
@@ -190,9 +244,50 @@ internal class ContextTranslation(private val mode: LiveMode, inference: (String
         private val routeTurn = Regex("\\bturn around(?= before (?:you |we )?(?:cross|reach|get to)\\b)", RegexOption.IGNORE_CASE)
         private val beingWatched = Regex("\\bthey(?:'ve got| have(?: got)?| got) eyes on us\\b", RegexOption.IGNORE_CASE)
         private val securityGuard = Regex("\\b(the|a|that) guard\\b", RegexOption.IGNORE_CASE)
+        private val paymentContrast = Regex("""(\b\d+\s+(?:bucks|dollars|euros|pounds)) not (\d+\b)""", RegexOption.IGNORE_CASE)
+        private val amountInBucks = Regex(
+            """\b(\d+|(?:one|two|five|ten|twenty|fifty|hundred|thousand)) bucks\b""", RegexOption.IGNORE_CASE,
+        )
+        private val twoDirections = Regex(
+            """(\b(?:turn|go) (?:right|left) (?:if|when|until) [^.!?,]{4,75}?),?\s+((?:go|turn) (?:left|right)\b)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val checkQuestion = Regex("^you sure[,]?\\s+", RegexOption.IGNORE_CASE)
+        private val thinkQuestion = Regex(
+            """^you think[,]?\s+(?=(?:i|he|she|we|they|it|there) (?:can|could|should|will|would)\b)""", RegexOption.IGNORE_CASE,
+        )
+        private val holdupQuestion = Regex("""^what(?:'s| is) the hold[- ]?up[.!?,]?(?=\s|$)""", RegexOption.IGNORE_CASE)
+        private val beforeDark = Regex("""\bbefore dark\b""", RegexOption.IGNORE_CASE)
+        private val engineFailure = Regex("""\b((?:the|my|your|our) (?:engine|car|truck|bike)) won't start\b""", RegexOption.IGNORE_CASE)
+        private val nextTo = Regex(
+            """\b(wait|stand|stop|meet|park) by the (?=(?:bridge|gate|door|fence|wall|road|store|truck|car)\b)""", RegexOption.IGNORE_CASE,
+        )
+        private val commandAfterStatement = Regex(
+            """(\b(?:i'm|he's|she's|they're|we're|it's|there's|i am|he is|she is|they are|we are)[^.!?,]{6,90}),\s*(?=(?:keep an eye on|keep your eyes on|watch|check|be careful)\b)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val takeTheRap = Regex("""\b(take|takes|taking|took|taken) the rap\b""", RegexOption.IGNORE_CASE)
+        private val tryingToPlay = Regex("""\btrying to play (me|you|us|them|him|her)\b(?! (?:a|the|some) )""", RegexOption.IGNORE_CASE)
+        private val leaveMeAlone = Regex("""\bget off (my|our) back\b""", RegexOption.IGNORE_CASE)
+        private val layLow = Regex("""\bkeep your head down(?= for (?:a couple of|a few|several|two|three) days\b)""", RegexOption.IGNORE_CASE)
+        private val sunrise = Regex("""\bthe sun is coming up\b""", RegexOption.IGNORE_CASE)
+        private val dealWithdrawal = Regex("""\b(the buyer|the seller|the investor) pulled out\b(?! of )""", RegexOption.IGNORE_CASE)
+        private val outsideBack = Regex("""\s(be|wait|meet) out back\b""", RegexOption.IGNORE_CASE)
+        private val warrant = Regex("""\ba warrant out for (him|her|them|you)\b""", RegexOption.IGNORE_CASE)
+        private val saidEllipsis = Regex(
+            """(\b(?:was|were|is|are) (down|offline|closed|open|late|dirty|broken))\.\s*((?:he|she|they) said [^.!?]{2,70}\b(?:was|were|is|are))(?=[.!?]?$)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val lostTail = Regex("""\blost (?:the|our) tail\b""", RegexOption.IGNORE_CASE)
+        private val shots = Regex("""\b(?:shooting|gunfire|shots|firing|bullets|ates|mermi)\b""")
+        private val elevation = Regex("""\b(?:ladder|stairs|roof|upstairs|balcony|scaffold|merdiven|cati)\b""")
+        private val drugScreen = Regex("""\b(?:drug test|tested (?:him|her) for drugs|drug screening)\b""")
+        private val offer = Regex("""^(?:would you like|do you want|want (?:some|another|a|me to))\b""", RegexOption.IGNORE_CASE)
+        private val emphaticRefusal = Regex("""^(?:no chance in hell|no way in hell)\b""", RegexOption.IGNORE_CASE)
         private val questionStart = Regex(
             "^(?:(?:do|does|did|can|could|would|will|should|is|are|were)\\s+(?:i|it|you|he|she|they|we|there|the|this|that)\\b|" +
-                "(?:what|where|who|which|why|when|how)\\s+)", RegexOption.IGNORE_CASE,
+                "(?:what|where|who|which|why|when|how)(?:'(?:d|s|re|ve|ll)|\\s+(?:do|does|did|is|are|was|were|can|could|will|would))\\s+|" +
+                "(?:who|what happened|what went wrong|want another)\\b)", RegexOption.IGNORE_CASE,
         )
     }
 }

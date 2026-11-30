@@ -35,7 +35,14 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
 
     override fun translate(text: String): String? = translate(text, BEAM_WIDTH) { false }
 
-    internal fun translate(text: String, beamWidth: Int, cancelled: () -> Boolean): String? {
+    internal fun translate(text: String, beamWidth: Int, cancelled: () -> Boolean): String? =
+        translate(text, beamWidth, null, cancelled)
+
+    internal fun translateDialogue(
+        text: String, beamWidth: Int, accepts: (String) -> Boolean, cancelled: () -> Boolean,
+    ): String? = translate(text, beamWidth.coerceAtLeast(2), accepts, cancelled)
+
+    private fun translate(text: String, beamWidth: Int, accepts: ((String) -> Boolean)?, cancelled: () -> Boolean): String? {
         if (cancelled()) return null
         val source = tokenizer.encode(text)
         if (source.isEmpty() || source.size > MAX_INPUT_TOKENS) return null
@@ -44,13 +51,14 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
         val ids = (listOf(tokenizer.turkish) + source + EOS).map(Int::toLong).toLongArray()
         return ints(ids, longArrayOf(1, ids.size.toLong())).use { input ->
             encoder.run(mapOf("src" to input)).use { cross ->
-                decode(cross, minOf(2 * source.size + 10, MAX_INPUT_TOKENS), numbers, width, cancelled)
+                decode(cross, minOf(2 * source.size + 10, MAX_INPUT_TOKENS), numbers, width, accepts, cancelled)
             }
         }
     }
 
     private fun decode(
-        cross: OrtSession.Result, steps: Int, expectedNumbers: List<String>, width: Int, cancelled: () -> Boolean,
+        cross: OrtSession.Result, steps: Int, expectedNumbers: List<String>, width: Int,
+        accepts: ((String) -> Boolean)?, cancelled: () -> Boolean,
     ): String? {
         val emptyShape = longArrayOf(6, 1, 8, 0, 64)
         return OnnxTensor.createTensor(environment, FloatBuffer.allocate(0), emptyShape).use { empty ->
@@ -61,6 +69,8 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
                 var bestFinishedScore = Float.NEGATIVE_INFINITY
                 var numberPreservingText: String? = null
                 var numberPreservingScore = Float.NEGATIVE_INFINITY
+                var coherent: String? = null
+                var coherentScore = Float.NEGATIVE_INFINITY
                 var finished = 0
                 val row = FloatArray(VOCABULARY)
                 for (step in 0 until steps) {
@@ -93,14 +103,22 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
                                     numberPreservingScore = score
                                 }
                             }
+                            if (accepts != null && score > coherentScore) {
+                                val rendered = tokenizer.decode(prefix.copyOfRange(1, prefix.size))
+                                if (accepts(rendered) && (expectedNumbers.isEmpty() || numberFacts(rendered) == expectedNumbers)) {
+                                    coherent = rendered
+                                    coherentScore = score
+                                }
+                            }
                             finished++
                         } else if (next.size < width) {
                             next.add(Beam(prefix + candidate.token, candidate.score, candidate.parent))
                         }
                     }
-                    if (next.isEmpty() || finished >= width) break
+                    if (next.isEmpty() || finished >= width && (accepts == null || coherent != null)) break
                     beams = next
                 }
+                if (accepts != null) return@use coherent
                 numberPreservingText?.let { return@use it }
                 val output = (bestFinished ?: beams.first()).tokens
                 tokenizer.decode(output.copyOfRange(1, output.size)).takeIf(String::isNotBlank)

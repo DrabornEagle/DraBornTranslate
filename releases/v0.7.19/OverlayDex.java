@@ -56,6 +56,7 @@ final class OverlayDex {
             DexFile dex = read(file);
             List<ClassDef> keep = new ArrayList<>();
             for (ClassDef type : dex.getClasses()) if (!replaced(type.getType())) keep.add(type);
+            if (keep.isEmpty()) continue;
             Path dest = output.resolve(file.getFileName());
             if (keep.size() == dex.getClasses().size()) Files.copy(file, dest);
             else DexPool.writeTo(dest.toString(), new ImmutableDexFile(dex.getOpcodes(), keep));

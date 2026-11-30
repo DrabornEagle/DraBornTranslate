@@ -6,6 +6,9 @@ import java.util.zip.ZipFile
 
 def configDir = rootProject.file('releases/v0.7.18')
 def registry = new JsonSlurper().parse(new File(configDir, 'runtime.json'))
+def punctuationSpec = rootProject.file('releases/v0.7.20/punctuation.json')
+def punctuation = new JsonSlurper().parse(punctuationSpec)
+registry['punct-en.tar.bz2'] = punctuation
 def runtimeDir = layout.buildDirectory.dir('generated/live-audio')
 def downloadDir = layout.buildDirectory.dir('live-audio-cache')
 def overrides = providers.gradleProperty('liveAudioRuntimeDir').orNull
@@ -14,6 +17,7 @@ def audioClasses = runtimeDir.map { it.file('sherpa-classes.jar') }
 
 def prepare = tasks.register('prepareLiveAudioRuntime') {
     inputs.file(new File(configDir, 'runtime.json'))
+    inputs.file(punctuationSpec)
     if (overrides != null) inputs.dir(file(overrides))
     if (speechIndex != null) inputs.file(file(speechIndex))
     def bundledIndex = new File(configDir, 'gta-spoken-index.bin.gz')
@@ -67,6 +71,18 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
             eachFile { details -> details.path = 'ced-tiny-int8.onnx' }
             includeEmptyDirs = false
             into assets
+        }
+        copy {
+            from tarTree(resources.bzip2(new File(cache, 'punct-en.tar.bz2')))
+            include '**/model.int8.onnx', '**/bpe.vocab'
+            eachFile { details -> details.path = punctuation.members[details.name].asset }
+            includeEmptyDirs = false
+            into assets
+        }
+        punctuation.members.values().each { member ->
+            if (checksum(new File(assets, member.asset)) != member.sha256) {
+                throw new GradleException('SHA-256 mismatch: ' + member.asset)
+            }
         }
         // Use the statically linked Sherpa JNI only for the release and emulator ABIs. The
         // archive also contains a dynamic x86 ONNX Runtime that conflicts with the app's runtime.

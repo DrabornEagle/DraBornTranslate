@@ -1,20 +1,25 @@
-"""Build and check the v0.7.19 update over the published v0.7.18 binary."""
+"""Build and check a live audio update over its published, signed baseline."""
 import argparse
 from hashlib import file_digest
+import json
 import os
 from pathlib import Path
 import re
 import runpy
 import shutil
 import subprocess
+import tarfile
 import tempfile
+from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "app/src/main/java/com/draborneagle/draborntranslate"
-BASE_SHA = "159607d79351f16ff40f279cb3e29599242fa3106b88d81847ac1216a972eae4"
 CERT = "2a1caa144d305716f2b60238ddf9cd0114843adf765cf71c829daa7cad3618d5"
-METADATA = "name='com.draborneagle.draborntranslate.v5' versionCode='37' versionName='0.7.19'"
+VERSIONS = {
+    "0.7.19": ("0.7.18", 36, "159607d79351f16ff40f279cb3e29599242fa3106b88d81847ac1216a972eae4"),
+    "0.7.20": ("0.7.19", 37, "fe18cc93cab26923462b5db12b8255e1a3c535050bb5e48dbad9fac006bd08e4"),
+}
 DEX = re.compile(r"classes(?:[0-9]+)?\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))$", re.I)
 manifest_version = runpy.run_path(str(HERE.parent / "v0.7.17/manifest.py"))["manifest_version"]
@@ -61,18 +66,51 @@ def compile_overlay(args, work):
     run("javac", "-cp", args.dexlib, "-d", work, HERE / "OverlayDex.java")
     command = ("java", "-cp", os.pathsep.join([str(work), args.dexlib]), "OverlayDex")
     run(*command, "filter", baseline, overlay)
-    for index, dex in enumerate(sorted(new.glob("classes*.dex")), len(originals) + 1):
+    index = 2
+    for dex in sorted(new.glob("classes*.dex")):
+        while (overlay / f"classes{index}.dex").exists():
+            index += 1
         shutil.move(dex, overlay / f"classes{index}.dex")
     run(*command, "verify", baseline, overlay)
     return overlay
 
 
-def assemble(base, output, overlay):
+def punctuation_assets(archive, work, overlay):
+    spec = json.loads((HERE.parent / "v0.7.20/punctuation.json").read_text())
+    if archive is None:
+        archive = work / "punct-en.tar.bz2"
+        with urlopen(spec["url"], timeout=120) as stream, archive.open("wb") as out:
+            shutil.copyfileobj(stream, out)
+    with archive.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != spec["sha256"]:
+            raise ValueError("English punctuation archive failed its SHA-256 check")
+    assets = "assets/live-audio/"
+    (overlay / assets).mkdir(parents=True)
+    additions = {}
+    with tarfile.open(archive, "r:bz2") as model:
+        for member, details in spec["members"].items():
+            matches = [entry for entry in model if entry.isfile() and Path(entry.name).name == member]
+            if len(matches) != 1:
+                raise ValueError(f"Unexpected punctuation model file: {member}")
+            path = assets + details["asset"]
+            with model.extractfile(matches[0]) as src, (overlay / path).open("wb") as out:
+                shutil.copyfileobj(src, out)
+            additions[path] = details["sha256"]
+    notice = assets + "PUNCTUATION-NOTICE"
+    shutil.copyfile(HERE.parents[1] / "app/src/main" / notice, overlay / notice)
+    with (overlay / notice).open("rb") as stream:
+        additions[notice] = file_digest(stream, "sha256").hexdigest()
+    return additions
+
+
+def assemble(base, output, overlay, target, additions):
     manifest = "AndroidManifest.xml"
+    old_version, old_code, _ = VERSIONS[target]
     with ZipFile(base) as original:
         removals = [name for name in original.namelist() if SIGNATURE.fullmatch(name)]
         changed = [manifest]
-        (overlay / manifest).write_bytes(manifest_version(original.read(manifest), "0.7.18", "0.7.19", 36, 37))
+        (overlay / manifest).write_bytes(manifest_version(original.read(manifest), old_version, target, old_code, old_code + 1))
+        removals.extend(name for name in original.namelist() if DEX.fullmatch(name) and not (overlay / name).is_file())
         for dex in sorted(overlay.glob("classes*.dex")):
             if dex.name not in original.namelist():
                 changed.append(dex.name)
@@ -83,6 +121,8 @@ def assemble(base, output, overlay):
     shutil.copyfile(base, output)
     run("zip", "-q", "-d", output, manifest, *removals)
     run("zip", "-q", "-X", "-4", output, *changed, cwd=overlay)
+    if additions:
+        run("zip", "-q", "-X", "-0", output, *additions, cwd=overlay)
 
 
 def sign(keys, aligned, signed, tools, work):
@@ -98,9 +138,11 @@ def sign(keys, aligned, signed, tools, work):
     verify_signature(signed, tools)
 
 
-def check(base, result, tools):
+def check(base, result, tools, target, additions):
     run(tools / "zipalign", "-c", "-P", 16, "4", result)
-    if METADATA not in run(tools / "aapt", "dump", "badging", result, capture=True):
+    code = VERSIONS[target][1] + 1
+    metadata = f"name='com.draborneagle.draborntranslate.v5' versionCode='{code}' versionName='{target}'"
+    if metadata not in run(tools / "aapt", "dump", "badging", result, capture=True):
         raise ValueError("Incorrect app version or package")
     manifest = run(tools / "aapt", "dump", "xmltree", result, "AndroidManifest.xml", capture=True)
     for field in ("android.permission.RECORD_AUDIO", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
@@ -115,26 +157,31 @@ def check(base, result, tools):
             if not (SIGNATURE.fullmatch(name) or DEX.fullmatch(name) or name == "AndroidManifest.xml"):
                 if apk.getinfo(name).CRC != info.CRC:
                     raise ValueError(f"Unexpected change to {name}")
+        for name, expected in additions.items():
+            with apk.open(name) as content:
+                if file_digest(content, "sha256").hexdigest() != expected:
+                    raise ValueError(f"Unexpected packaged model file: {name}")
         if any(name.endswith((".jks", ".keystore", ".p12")) or "imza-parolasi" in name for name in apk.namelist()):
             raise ValueError("Private signing material in APK")
 
 
 def main(args):
     with args.base.open("rb") as baseline:
-        if file_digest(baseline, "sha256").hexdigest() != BASE_SHA:
+        if file_digest(baseline, "sha256").hexdigest() != VERSIONS[args.target][2]:
             raise ValueError("Unexpected baseline APK SHA-256")
     verify_signature(args.base, args.android_tools)
     with tempfile.TemporaryDirectory(prefix="draborn-0719-") as directory:
         work = Path(directory)
         plain, aligned, signed = (work / name for name in ("plain.apk", "aligned.apk", "signed.apk"))
         overlay = compile_overlay(args, work)
-        assemble(args.base, plain, overlay)
+        additions = punctuation_assets(args.punctuation_archive, work, overlay) if args.target == "0.7.20" else {}
+        assemble(args.base, plain, overlay, args.target, additions)
         run(args.android_tools / "zipalign", "-f", "-P", 16, "4", plain, aligned)
         output = aligned
         if args.keystore_zip:
             sign(args.keystore_zip, aligned, signed, args.android_tools, work)
             output = signed
-        check(args.base, output, args.android_tools)
+        check(args.base, output, args.android_tools, args.target, additions)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(output, args.output)
 
@@ -147,4 +194,6 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--dexlib", required=True, help="Dexlib2 2.5.2 with Guava and JSR305 on the classpath")
     parser.add_argument("--keystore-zip", type=Path)
+    parser.add_argument("--target", choices=VERSIONS, default="0.7.19")
+    parser.add_argument("--punctuation-archive", type=Path)
     main(parser.parse_args())

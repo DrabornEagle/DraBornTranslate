@@ -27,7 +27,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.draborneagle.draborntranslate.liveaudio.DialoguePunctuation
 import com.draborneagle.draborntranslate.liveaudio.LiveAudioActivity
+import com.draborneagle.draborntranslate.liveaudio.LiveLanguage
 import com.gametranslator.gametranslator_mobile.ConsoleStudioActivity
 import com.gametranslator.gametranslator_mobile.Store
 import com.gametranslator.gametranslator_mobile.core.PackKey
@@ -80,6 +82,16 @@ class ScreenNavigationTest {
                 } != null
             }
             onMain { resumed()?.finish() }
+        }
+    }
+
+    @Test
+    fun packagedPunctuationModelRestoresAnEnglishSentenceBoundary() {
+        val spoken = "we're not here to hurt you we just need to know who hired you"
+        DialoguePunctuation(app).use { punctuation ->
+            val restored = punctuation.restore(spoken)
+            assertEquals(LiveLanguage.key(spoken), LiveLanguage.key(restored))
+            assertTrue(restored.contains("you. We just need"))
         }
     }
 

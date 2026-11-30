@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.draborneagle.draborntranslate.liveaudio.LiveMeaning
 import com.gametranslator.gametranslator_mobile.core.PackLookup
 import com.gametranslator.gametranslator_mobile.core.PackTranslation
 import java.util.concurrent.PriorityBlockingQueue
@@ -122,7 +123,9 @@ internal class GameTranslatorEngine(
         internal fun liveConsoleTranslation(context: Context, text: String, beamWidth: Int): String? {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6)
             val work = FutureTask(Callable {
-                if (System.nanoTime() >= deadline) null else model(context.applicationContext).translate(text, beamWidth) {
+                val meaning = LiveMeaning(text, preserveNames = false)
+                if (System.nanoTime() >= deadline) null else model(context.applicationContext)
+                    .translateDialogue(text, beamWidth, meaning::accepts) {
                     System.nanoTime() >= deadline
                 }
             })
