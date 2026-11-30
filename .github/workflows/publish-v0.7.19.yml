@@ -1,4 +1,4 @@
-name: Publish verified v0.7.19 assets
+name: Refresh v0.7.19 sources after Android screen validation
 
 on:
   push:
@@ -12,44 +12,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  source:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     env:
-      SOURCE_SHA: 84492d0919cec209b9f7f46ae5dcafb4e73d40ce
+      SOURCE_SHA: 76cd152a245a1b55dc2888ed51173b04e77cbf00
       RELEASE_TAG: v0.7.19
       APK_NAME: DraBornTranslate-v0.7.19-Android-arm64.apk
       SOURCE_NAME: DraBornTranslate-v0.7.19-Kaynak.zip
       SUMS_NAME: DraBornTranslate-v0.7.19-SHA256.txt
+      EXPECTED_APK: fe18cc93cab26923462b5db12b8255e1a3c535050bb5e48dbad9fac006bd08e4
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - name: Restore the signed APK
+      - name: Verify the published APK and update the source archive
         run: |
-          mkdir -p "$RUNNER_TEMP/release"
-          curl -fLsS --retry 3 https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.18/DraBornTranslate-v0.7.18-Android-arm64.apk -o "$RUNNER_TEMP/base.apk"
-          python3 release-upload/restore.py "$RUNNER_TEMP/base.apk" "$RUNNER_TEMP/release/$APK_NAME"
-      - name: Archive tested source
-        run: |
-          git archive --format=zip --prefix=DraBornTranslate-v0.7.19/ "$SOURCE_SHA" > "$RUNNER_TEMP/release/$SOURCE_NAME"
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          gh release download "$RELEASE_TAG" --pattern "$APK_NAME" --dir "$out"
+          git archive --format=zip --prefix=DraBornTranslate-v0.7.19/ "$SOURCE_SHA" > "$out/$SOURCE_NAME"
+          cd "$out"
+          printf '%s  %s\n' "$EXPECTED_APK" "$APK_NAME" | sha256sum -c -
           python3 - <<'PY'
           from os import environ
-          from pathlib import Path
           from zipfile import ZIP_STORED, ZipFile
-          directory=Path(environ["RUNNER_TEMP"])/"release"
-          with ZipFile(directory/environ["SOURCE_NAME"],"a") as bundle:
-              bundle.write(directory/"gta-spoken-index.bin.gz", "DraBornTranslate-v0.7.19/releases/v0.7.18/gta-spoken-index.bin.gz", ZIP_STORED)
+          with ZipFile(environ["APK_NAME"]) as apk, ZipFile(environ["SOURCE_NAME"],"a") as src:
+              index = apk.read("assets/live-audio/gta-spoken-index.bin.gz")
+              src.writestr("DraBornTranslate-v0.7.19/releases/v0.7.18/gta-spoken-index.bin.gz", index, ZIP_STORED)
           PY
-          cd "$RUNNER_TEMP/release"
           sha256sum "$APK_NAME" "$SOURCE_NAME" > "$SUMS_NAME"
-      - name: Publish the signed update
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$RELEASE_TAG" \
-            "$RUNNER_TEMP/release/$APK_NAME" "$RUNNER_TEMP/release/$SOURCE_NAME" "$RUNNER_TEMP/release/$SUMS_NAME" \
-            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --latest \
-            --title "DraBornTranslate v0.7.19 · Canlı Ses Çevirisi" \
-            --notes-file releases/v0.7.19/README.md
+          gh release upload "$RELEASE_TAG" "$SOURCE_NAME" "$SUMS_NAME" --repo "$GITHUB_REPOSITORY" --clobber
