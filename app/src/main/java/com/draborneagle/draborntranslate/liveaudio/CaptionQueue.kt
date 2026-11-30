@@ -7,15 +7,17 @@ import android.os.Looper
 import android.os.SystemClock
 
 internal class CaptionQueue(private val context: Context, private val run: Long, private val settings: LiveSettings) : AutoCloseable {
-    private data class Page(val cue: LiveCaption, val first: Boolean, val lookupMs: Long, val skipped: Long)
+    private data class Page(val cue: LiveCaption, val first: Boolean, val lookupMs: Long, val inferenceMs: Long)
     private val main = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Page>()
     private var opened = 0L
     private var finish = 0L
+    private var minimumHold = 0L
+    private var shownStart = 0L
     @Volatile private var closed = false
     private val next = Runnable(::advance)
 
-    fun enqueue(cue: LiveCaption, archiveMs: Long, skipped: Long) = main.post {
+    fun enqueue(cue: LiveCaption, archiveMs: Long, inferenceMs: Long) = main.post {
         if (closed) return@post
         val style = settings.caption()
         val metrics = context.resources.displayMetrics
@@ -24,19 +26,28 @@ internal class CaptionQueue(private val context: Context, private val run: Long,
         val limit = (style.maxLines * line).toInt().coerceIn(14, 145)
         val pages = pages(cue.turkish, limit)
         val englishPages = if (pages.size == 1) listOf(cue.english) else pages(cue.english, limit)
-        val now = SystemClock.elapsedRealtime()
-        if (now - cue.endMs > 5500) return@post
-        while (queue.size >= 3) queue.removeFirst()
+        while (queue.count { it.first } >= 2) {
+            val older = queue.first().cue.startMs
+            var skipped = false
+            while (queue.firstOrNull()?.cue?.startMs == older) {
+                skipped = queue.removeFirst().first || skipped
+            }
+            if (skipped) LiveSession.update(run) { it.copy(skipped = it.skipped + 1) }
+        }
         pages.forEachIndexed { index, piece ->
             queue.addLast(Page(cue.copy(turkish = piece, english = englishPages.getOrNull(index).orEmpty()),
-                index == 0, archiveMs, skipped))
+                index == 0, archiveMs, inferenceMs))
         }
+        schedule()
+    }
+
+    private fun schedule() {
+        if (queue.isEmpty()) return
         main.removeCallbacks(next)
-        if (opened == 0L || now >= finish) advance()
-        else {
-            val soon = minOf(finish, maxOf(now + 40, opened + 1450))
-            main.postDelayed(next, (soon - now).coerceAtLeast(0))
-        }
+        val now = SystemClock.elapsedRealtime()
+        val target = if (queue.none { it.cue.startMs != shownStart }) finish else minOf(finish, opened + minimumHold)
+        if (opened == 0L || now >= target) advance()
+        else main.postDelayed(next, target - now)
     }
 
     private fun advance() {
@@ -45,17 +56,19 @@ internal class CaptionQueue(private val context: Context, private val run: Long,
         val now = SystemClock.elapsedRealtime()
         val style = settings.caption()
         opened = now
+        shownStart = page.cue.startMs
+        minimumHold = liveCaptionReadingMs(page.cue.turkish.length)
         val spoken = if (queue.firstOrNull()?.cue?.startMs == page.cue.startMs) 0L else page.cue.endMs - page.cue.startMs
         finish = now + style.timeFor(page.cue.turkish, spoken)
         LiveSession.update(run) { state ->
             state.copy(caption = page.cue, visibleUntil = finish,
                 mission = page.cue.mission ?: state.mission, missionEnglish = page.cue.missionEnglish ?: state.missionEnglish,
-                scene = page.cue.scene ?: state.scene, archiveMs = page.lookupMs,
+                scene = page.cue.scene ?: state.scene, archiveMs = page.lookupMs, inferenceMs = page.inferenceMs,
                 fromStartMs = if (page.first) now - page.cue.startMs else state.fromStartMs,
                 fromEndMs = if (page.first) now - page.cue.endMs else state.fromEndMs,
-                note = if (page.skipped > 0) page.skipped.toString() + " gecikmiş ifade atlandı." else state.note)
+                note = if (state.status == LiveStatus.LISTENING) "" else state.note)
         }
-        if (queue.isNotEmpty()) main.postDelayed(next, minOf(finish - now, if (queue.size >= 3) 1650 else Long.MAX_VALUE))
+        schedule()
     }
 
     override fun close() {

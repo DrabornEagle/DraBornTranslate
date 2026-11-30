@@ -19,6 +19,8 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import kotlin.math.exp
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 internal fun openVoiceDetector(context: Context) = Vad(
     assetManager = context.assets,
@@ -36,7 +38,9 @@ internal data class SpeechPhrase(
     val strongFrames: Int,
     val voicedFrames: Int,
     val clippedFrames: Int,
+    val peakVoice: Float,
     val continuation: Boolean,
+    val reviewed: Boolean = false,
 )
 
 internal data class SpeechProgress(
@@ -60,8 +64,9 @@ internal class StreamingSpeech(
         throw error
     }
     private val cleaner = VoiceCleaner(context, options)
-    private val rewind = ArrayDeque<Pair<MicFrame, FloatArray>>()
-    private val current = ArrayList<MicFrame>()
+    private data class Sample(val frame: MicFrame, val leveled: FloatArray, val chance: Float)
+    private val rewind = ArrayDeque<Sample>()
+    private val current = ArrayList<Sample>()
     private var stream: OnlineStream? = null
     private var voiceAt = 0L
     private var firstVoice = 0L
@@ -71,54 +76,59 @@ internal class StreamingSpeech(
     private var streak = 0
     private var voiced = 0
     private var strong = 0
+    private var peakVoice = 0f
     private var steadyText = ""
     private var lastText = ""
     private var newTextTime = 0L
     private var lastQuery = 0L
     private var epoch = Long.MIN_VALUE
+    private var sequence = -1L
     private var continued = false
 
     fun push(frame: MicFrame, thermal: Int): SpeechProgress {
-        if (epoch != frame.epoch) {
+        if (epoch != frame.epoch || (sequence >= 0 && frame.sequence != sequence + 1)) {
+            stream?.let { finalize(it, false) }
             reset()
             epoch = frame.epoch
         }
+        sequence = frame.sequence
         val raw = cleaner.level(frame)
         val likelihood = vad.compute(raw)
-        val active = likelihood >= .51f || (likelihood >= .39f && frame.db > cleaner.floor + 7)
+        val active = SpeechEvidence.audible(likelihood, frame.db, cleaner.floor, stream != null)
+        val sample = Sample(frame, raw, likelihood)
         cleaner.learn(frame, likelihood)
-        val cleaned = cleaner.denoise(raw, likelihood, thermal)
         if (active) {
             if (streak == 0) voiceAt = frame.startMs
             streak = (streak + 1).coerceAtMost(4)
-        } else streak = (streak - 1).coerceAtLeast(0)
+        } else streak = 0
 
-        if (stream == null && streak >= 2) {
+        if (stream == null && active && (streak >= 2 || likelihood >= .74f || continued)) {
             firstPartial = null
             firstVoice = voiceAt
             endVoice = frame.startMs + LIVE_FRAME_MS
             onset = (SystemClock.elapsedRealtime() - firstVoice).coerceAtLeast(0)
-            voiced = 1
-            strong = 0
             val newStream = recognizer.createStream()
             stream = newStream
-            for ((before, sample) in rewind) {
+            for (before in rewind) {
                 current.add(before)
-                newStream.acceptWaveform(sample, LIVE_SAMPLE_RATE)
+                newStream.acceptWaveform(before.leveled, LIVE_SAMPLE_RATE)
+                if (before.frame.startMs >= firstVoice) countVoice(before.chance)
             }
             rewind.clear()
         }
         val openStream = stream
         val observed = if (openStream == null) {
-            addRewind(frame, cleaned)
+            addRewind(sample)
+            if (continued && frame.startMs - endVoice > 320L) continued = false
             SpeechProgress(false, "", onset, firstPartial)
         } else {
             if (active) {
-                voiced++
-                if (likelihood >= .64f) strong++
+                countVoice(likelihood)
                 endVoice = frame.startMs + LIVE_FRAME_MS
             }
-            current.add(frame)
+            val congested = SystemClock.elapsedRealtime() - frame.startMs > 165
+            val cleaned = cleaner.denoise(raw, likelihood, thermal, congested)
+            current.add(sample)
             openStream.acceptWaveform(cleaned, LIVE_SAMPLE_RATE)
             decode(openStream)
             val span = frame.startMs + LIVE_FRAME_MS - firstVoice
@@ -135,9 +145,10 @@ internal class StreamingSpeech(
                 } else if (text.isNotEmpty() && frame.startMs - newTextTime >= 210) steadyText = text
             }
             val words = steadyText.split(' ').count(String::isNotEmpty)
-            val breakNotice = span >= 2000 && silence >= 160 && words >= 7
+            val breakNotice = span >= 1550 && silence >= 128 && words >= 5
             val deadline = options.mode.maxPhraseMs - if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) 450 else 0
-            if (silence >= options.mode.silenceMs || breakNotice || span >= deadline) {
+            val closingSilence = options.mode.silenceMs + if (lastText.isEmpty() && voiced >= 4) 64 else 0
+            if (silence >= closingSilence || breakNotice || span >= deadline) {
                 val rollsOver = silence < 112 && span >= deadline
                 finalize(openStream, rollsOver)
                 SpeechProgress(false, "", onset, firstPartial)
@@ -150,26 +161,34 @@ internal class StreamingSpeech(
         while (recognizer.isReady(active)) recognizer.decode(active)
     }
 
+    private fun countVoice(chance: Float) {
+        voiced++
+        if (chance >= .55f) strong++
+        peakVoice = maxOf(chance, peakVoice)
+    }
+
     private fun finalize(active: OnlineStream, rollsOver: Boolean) {
         try {
             val tail = cleaner.tail()
             if (tail.isNotEmpty()) active.acceptWaveform(tail, LIVE_SAMPLE_RATE)
-            active.acceptWaveform(FloatArray(4800), LIVE_SAMPLE_RATE)
+            active.acceptWaveform(tailPadding, LIVE_SAMPLE_RATE)
             active.inputFinished()
             decode(active)
             val result = recognizer.getResult(active)
             val text = result.text.trim()
             val probability = result.ysProbs.takeIf { it.isNotEmpty() && it.all(Float::isFinite) }
                 ?.let { exp(it.average()).toFloat().coerceIn(0f, 1f) }
-            if (voiced >= 3 && (text.isNotBlank() || strong >= 8)) {
-                val audio = current.takeWhile { it.startMs <= endVoice + 95 }
-                val raw = FloatArray(audio.size * LIVE_FRAME_SIZE)
-                audio.forEachIndexed { i, frame -> frame.data.copyInto(raw, i * LIVE_FRAME_SIZE) }
+            if (voiced >= 2 && (text.isNotBlank() || voiced >= 4 && peakVoice >= .37f)) {
+                val audio = current.takeWhile { it.frame.startMs <= endVoice + 95 }
+                val raw = if (SpeechEvidence.recognized(LiveLanguage.clean(text), probability, voiced, strong, peakVoice)) FloatArray(0)
+                else FloatArray(audio.size * LIVE_FRAME_SIZE).also { out ->
+                    audio.forEachIndexed { index, sample -> sample.leveled.copyInto(out, index * LIVE_FRAME_SIZE) }
+                }
                 output(SpeechPhrase(text, probability, raw, firstVoice, endVoice, strong, voiced,
-                    audio.count { it.clipped }, continued))
+                    audio.count { it.frame.clipped }, peakVoice, continued))
             }
-            if (rollsOver) current.takeLast(5).forEach { frame ->
-                if (frame.startMs > endVoice - 180) addRewind(frame, frame.data)
+            if (rollsOver) current.takeLast(7).forEach { sample ->
+                if (sample.frame.startMs > endVoice - 230) addRewind(sample)
             }
         } finally {
             active.release()
@@ -183,11 +202,12 @@ internal class StreamingSpeech(
         steadyText = ""
         voiced = 0
         strong = 0
+        peakVoice = 0f
     }
 
-    private fun addRewind(frame: MicFrame, cleaned: FloatArray) {
-        if (rewind.size == 10) rewind.removeFirst()
-        rewind.addLast(frame to cleaned)
+    private fun addRewind(sample: Sample) {
+        if (rewind.size == 13) rewind.removeFirst()
+        rewind.addLast(sample)
     }
 
     private fun reset() {
@@ -202,6 +222,7 @@ internal class StreamingSpeech(
         streak = 0
         voiced = 0
         strong = 0
+        peakVoice = 0f
         lastQuery = 0
         lastText = ""
         steadyText = ""
@@ -216,6 +237,8 @@ internal class StreamingSpeech(
     }
 
     companion object {
+        private val tailPadding = FloatArray(4800)
+
         private fun stableWords(previous: String, current: String): String =
             previous.split(' ').zip(current.split(' ')).takeWhile { (a, b) -> a == b }
                 .map { it.first }.dropLast(1).joinToString(" ")
@@ -253,7 +276,7 @@ internal class StreamingSpeech(
 
 private class VoiceCleaner(context: Context, options: LiveOptions) : AutoCloseable {
     private val profile = options.noise
-    private val holdGain = options.microphone?.gain ?: 1f
+    private val holdGain = options.microphone?.gain ?: 2.2f
     var floor = options.microphone?.floorDb ?: -58f
         private set
     private var gain = holdGain
@@ -273,25 +296,35 @@ private class VoiceCleaner(context: Context, options: LiveOptions) : AutoCloseab
     }.getOrNull()
 
     fun level(frame: MicFrame): FloatArray {
-        if (profile == NoiseProfile.FAST) return frame.data
-        val level = rms(frame.data)
-        val goal = if (frame.clipped) .78f else if (frame.db > maxOf(floor + 5, -61f))
-            (.065f / level.coerceAtLeast(.006f)).coerceIn(.75f, 3f) else holdGain
-        gain += (goal - gain) * if (goal < gain) .16f else .06f
-        return FloatArray(frame.data.size) { i ->
+        var energy = 0f
+        var peak = 0f
+        val leveled = FloatArray(frame.data.size) { i ->
             val sample = frame.data[i]
-            high = .978f * (high + sample - prior)
+            high = .972f * (high + sample - prior)
             prior = sample
-            (high * gain).coerceIn(-.95f, .95f)
+            energy += high * high
+            peak = maxOf(peak, abs(high))
+            high
         }
+        val level = sqrt(energy / leveled.size).coerceAtLeast(.001f)
+        val boost = if (frame.db > maxOf(floor - 2f, -70f)) (.057f / level).coerceIn(.65f, 6.5f) else holdGain
+        val goal = if (frame.clipped) .75f else boost
+        gain += (goal - gain) * if (goal < gain) .26f else .21f
+        val safe = minOf(gain, .96f / peak.coerceAtLeast(.001f))
+        for (i in leveled.indices) leveled[i] *= safe
+        return leveled
     }
 
     fun learn(frame: MicFrame, probability: Float) {
-        if (probability < .15f && !frame.clipped) floor += (frame.db.coerceIn(-78f, -21f) - floor) * .022f
+        if (probability < .18f && !frame.clipped) {
+            val difference = frame.db.coerceIn(-80f, -25f) - floor
+            floor += difference * if (difference < 0) .048f else .013f
+        }
     }
 
-    fun denoise(raw: FloatArray, likelihood: Float, thermal: Int): FloatArray {
-        if (denoiser == null || thermal >= PowerManager.THERMAL_STATUS_SEVERE || bypass > 0) {
+    fun denoise(raw: FloatArray, likelihood: Float, thermal: Int, congested: Boolean): FloatArray {
+        if (denoiser == null || congested || thermal >= PowerManager.THERMAL_STATUS_SEVERE || bypass > 0 ||
+            profile == NoiseProfile.BALANCED && floor < -51f && filteredFrames == 0) {
             if (bypass > 0) bypass--
             return if (filteredFrames > 0) tail() + raw else raw
         }
@@ -313,7 +346,7 @@ private class VoiceCleaner(context: Context, options: LiveOptions) : AutoCloseab
             bypass = 210
             return aligned + tail()
         }
-        val mix = if (profile == NoiseProfile.CLEAR) .88f else .61f
+        val mix = if (profile == NoiseProfile.CLEAR) .67f else .43f
         return FloatArray(result.size) { i -> result[i] * mix + aligned[i] * (1f - mix) }
     }
 

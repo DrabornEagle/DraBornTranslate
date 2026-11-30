@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import com.draborneagle.draborntranslate.GameTranslatorEngine
 import com.draborneagle.draborntranslate.WhisperClipNative
@@ -23,7 +24,6 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 class LiveAudioService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
@@ -167,8 +167,9 @@ private class LiveRun(
     private val failure: (String) -> Unit,
 ) : AutoCloseable {
     private val closed = AtomicBoolean()
-    private val pending = ArrayBlockingQueue<SpeechPhrase>(5)
-    private val skipped = AtomicLong()
+    private val pending = ArrayBlockingQueue<SpeechPhrase>(4)
+    private val reviewer = Executors.newSingleThreadExecutor { task -> Thread(task, "DraBorn-live-review") }
+    private val reviewing = AtomicBoolean()
     private val power = context.getSystemService(PowerManager::class.java)
     private val archive = LiveArchive(context)
     private val whisper = WhisperVerifier(context)
@@ -201,6 +202,7 @@ private class LiveRun(
             wake.acquire(WAKE_INTERVAL)
             var renewal = SystemClock.elapsedRealtime() + WAKE_INTERVAL - 60_000
             indexThread = Thread({
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                 runCatching { archive.prepare(closed::get) }.onFailure {
                     if (!closed.get()) LiveSession.update(id) { state ->
                         if (state.note.isEmpty()) state.copy(note = "Görev dizini açılamadı. Canlı çeviri devam ediyor.") else state
@@ -216,9 +218,6 @@ private class LiveRun(
                         translate()
                     } catch (error: Exception) {
                         if (!closed.get()) failure(error.localizedMessage ?: "Çeviri işleyicisi durdu.")
-                    } finally {
-                        whisper.release()
-                        music.close()
                     }
                 }, "DraBorn-live-translation").also { it.start() }
                 microphone.start(initial.microphone?.source)
@@ -265,83 +264,99 @@ private class LiveRun(
 
     private fun offer(phrase: SpeechPhrase) {
         if (closed.get() || pending.offer(phrase)) return
-        pending.poll()
-        skipped.incrementAndGet()
-        pending.offer(phrase)
+        if (pending.poll() != null) skip()
+        if (!closed.get() && !pending.offer(phrase)) skip()
+    }
+
+    private fun skip() {
+        LiveSession.update(id) { it.copy(skipped = it.skipped + 1) }
+    }
+
+    private fun reject() {
+        LiveSession.update(id) { it.copy(filtered = it.filtered + 1) }
     }
 
     private fun translate() {
-        val translation = ContextTranslation(context)
+        val translation = ContextTranslation(initial.mode) { text, width ->
+            GameTranslatorEngine.liveConsoleTranslation(context, text, width)
+        }
         var previous: LiveCaption? = null
         LiveHistory(context).use { history ->
             while (!closed.get()) {
                 val phrase = pending.poll(160, TimeUnit.MILLISECONDS) ?: continue
                 val now = SystemClock.elapsedRealtime()
-                if (now - phrase.endMs > 4500) {
-                    skipped.incrementAndGet()
+                val age = now - phrase.endMs
+                // A valid line can still catch up when it is the only line waiting.
+                if (phrase.endMs <= (previous?.endMs ?: 0L) || (age > 3300L && pending.isNotEmpty())) {
+                    skip()
                     continue
                 }
-                if (heat >= PowerManager.THERMAL_STATUS_SEVERE) {
-                    whisper.release()
-                    music.close()
+                val english = LiveLanguage.clean(phrase.text)
+                if (english == null || (!phrase.reviewed &&
+                        !SpeechEvidence.recognized(english, phrase.probability, phrase.voicedFrames, phrase.strongFrames, phrase.peakVoice))) {
+                    review(phrase, age)
+                    continue
                 }
-                var english = LiveLanguage.clean(phrase.text)
-                val probability = phrase.probability
-                val clearSpeech = phrase.strongFrames >= if (phrase.voicedFrames <= 7) 1 else 3
-                val confident = english != null && clearSpeech && (probability ?: .63f) >= .56f
-                val options = settings.options()
-                val startedLookup = SystemClock.elapsedRealtime()
-                var hit = if (confident) archive.query(checkNotNull(english), options, reliable = true) else null
-                var lookupMs = SystemClock.elapsedRealtime() - startedLookup
-                if (hit?.turkish == null && initial.mode != LiveMode.FAST &&
-                    heat < PowerManager.THERMAL_STATUS_MODERATE && pending.isEmpty() &&
-                    music.isLikelySong(phrase.raw)) continue
-                val doubtful = english == null || (probability ?: .54f) < when (initial.mode) {
-                    LiveMode.FAST -> .42f
-                    LiveMode.BALANCED -> .60f
-                    LiveMode.QUALITY -> .69f
-                } || phrase.clippedFrames >= 3 || !clearSpeech
-                val allowSecondPass = hit?.turkish == null && doubtful && phrase.strongFrames >= 2 &&
-                    phrase.raw.size >= LIVE_SAMPLE_RATE * 4 / 10 && pending.size <= 1 &&
-                    canVerify(heat, now - phrase.endMs)
-                if (allowSecondPass) {
-                    val verified = whisper.verify(phrase.raw)
-                    val likeness = if (verified != null && english != null)
-                        LiveLanguage.similarity(LiveLanguage.matchingKey(verified), LiveLanguage.matchingKey(english)) else 0.0
-                    if (verified != null && (likeness >= .52 || (!confident && phrase.strongFrames >= 8))) {
-                        english = verified
-                        val before = SystemClock.elapsedRealtime()
-                        hit = archive.query(verified, options, reliable = true)
-                        lookupMs += SystemClock.elapsedRealtime() - before
-                    } else if (!confident) continue
-                } else if (!confident && (english == null || !clearSpeech || (probability ?: .50f) < .47f)) continue
-
-                var source = english ?: continue
+                LiveSession.update(id) { it.copy(recognized = it.recognized + 1) }
+                var source = english
                 if (phrase.continuation && previous != null) {
                     source = trimOverlap(previous.english, source)
-                    if (source.isEmpty()) continue
-                    if (source != english) {
-                        val before = SystemClock.elapsedRealtime()
-                        hit = archive.query(source, options, reliable = true)
-                        lookupMs += SystemClock.elapsedRealtime() - before
-                    }
+                    if (source.isBlank()) continue
                 }
+                val reliable = SpeechEvidence.mayUpdateMission(phrase.probability, phrase.strongFrames, phrase.peakVoice)
+                val options = settings.options()
+                val startedLookup = SystemClock.elapsedRealtime()
+                val hit = if (reliable) archive.query(source, options, reliable = true) else null
+                val lookupMs = SystemClock.elapsedRealtime() - startedLookup
                 if (closed.get()) break
-                val title = hit?.turkish ?: runCatching { translation.translate(source, hit?.scene) }.getOrNull()
+                val startedTranslation = SystemClock.elapsedRealtime()
+                val title = hit?.turkish ?: runCatching {
+                    translation.translate(source, hit?.scene, phrase.startMs, pending.isNotEmpty())
+                }.getOrNull()
+                val inferenceMs = SystemClock.elapsedRealtime() - startedTranslation
                 if (closed.get()) break
                 if (title.isNullOrBlank()) {
                     LiveSession.update(id) { it.copy(note = "Türkçe çeviri hazırlanamadı.") }
                     continue
                 }
-                translation.remember(source)
+                translation.remember(source, phrase.endMs)
                 val cue = LiveCaption(source, title, hit?.speaker, hit?.portrait, hit?.mission, hit?.missionEnglish,
                     hit?.scene, hit?.turkish != null, System.currentTimeMillis(), phrase.startMs, phrase.endMs, sessionTime)
-                if (settings.options().saveHistory) runCatching { history.save(cue) }.onFailure {
+                player.enqueue(cue, lookupMs, inferenceMs)
+                previous = cue
+                if (options.saveHistory) runCatching { history.save(cue) }.onFailure {
                     LiveSession.update(id) { it.copy(note = "Konuşma geçmişi kaydedilemedi.") }
                 }
-                player.enqueue(cue, lookupMs, skipped.get())
-                previous = cue
             }
+        }
+    }
+
+    private fun review(phrase: SpeechPhrase, age: Long) {
+        if (closed.get() || phrase.raw.size < LIVE_SAMPLE_RATE / 3 || phrase.peakVoice < .43f ||
+            initial.mode == LiveMode.FAST || pending.isNotEmpty() || !canVerify(heat, age) ||
+            !reviewing.compareAndSet(false, true)) {
+            reject()
+            return
+        }
+        try {
+            reviewer.execute {
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+                try {
+                    if (closed.get()) return@execute
+                    val verified = if (music.isLikelySong(phrase.raw)) null else whisper.verify(phrase.raw)
+                    if (closed.get()) return@execute
+                    // The main queue keeps later subtitles moving while uncertain audio is checked.
+                    if (verified == null) reject()
+                    else if (SystemClock.elapsedRealtime() - phrase.endMs > 4500L || pending.isNotEmpty()) skip()
+                    else offer(phrase.copy(text = verified, raw = FloatArray(0), reviewed = true))
+                } catch (_: Exception) {
+                    if (!closed.get()) reject()
+                } finally {
+                    reviewing.set(false)
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            reviewing.set(false)
         }
     }
 
@@ -355,7 +370,7 @@ private class LiveRun(
     }
 
     private fun canVerify(thermal: Int, delay: Long): Boolean {
-        if (thermal >= PowerManager.THERMAL_STATUS_SEVERE || delay > 1150) return false
+        if (thermal >= PowerManager.THERMAL_STATUS_MODERATE || delay > 850) return false
         val info = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
         return !info.lowMemory && info.availMem >= 650L * 1024 * 1024
@@ -365,6 +380,11 @@ private class LiveRun(
         if (closed.compareAndSet(false, true)) {
             microphone.close()
             whisper.cancel()
+            reviewer.execute {
+                whisper.release()
+                music.close()
+            }
+            reviewer.shutdown()
             player.close()
             pending.clear()
         }
@@ -399,8 +419,7 @@ private class WhisperVerifier(private val context: Context) {
                 new
             }
         }
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 3)
-        val response = runCatching { WhisperClipNative.read(active, audio, threads) }.getOrNull() ?: return null
+        val response = runCatching { WhisperClipNative.read(active, audio, 1) }.getOrNull() ?: return null
         return LiveLanguage.clean(response.toString(Charsets.UTF_8).lineSequence().mapNotNull {
             it.split('\t', limit = 3).getOrNull(2)?.trim()
         }.joinToString(" "))

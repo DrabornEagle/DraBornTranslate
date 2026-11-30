@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package com.draborneagle.draborntranslate.liveaudio
 
-import android.content.Context
+import com.draborneagle.draborntranslate.DialogueContext
 import com.draborneagle.draborntranslate.GameTranslationPipeline
-import com.draborneagle.draborntranslate.GameTranslatorEngine
 import com.draborneagle.draborntranslate.TranslationInput
 import com.gametranslator.gametranslator_mobile.core.PackKey
 import java.util.Locale
@@ -19,7 +18,10 @@ internal object LiveLanguage {
         "youre" to "you're", "aint" to "ain't", "isnt" to "isn't", "didnt" to "didn't", "couldnt" to "couldn't",
         "ive" to "i've", "youve" to "you've", "weve" to "we've",
     )
-    private val contraction = Regex("\\b(" + corrections.keys.joinToString("|") + ")\\b")
+    private val contraction = Regex("\\b(" + corrections.keys.joinToString("|") + ")\\b", RegexOption.IGNORE_CASE)
+    private val splitNegation = Regex("\\b([a-z]+) (n t|nt)\\b", RegexOption.IGNORE_CASE)
+    private val separatedT = Regex("\\b(doesn|don|isn|didn|couldn|shouldn|wouldn|wasn|weren|ain|can|won|haven|hasn|hadn) t\\b",
+        RegexOption.IGNORE_CASE)
     private val knownNames = Regex("\\b(" + properNames.joinToString("|") {
         it.split("\'").joinToString("['’ ]?") { name -> Regex.escape(name) }
     } + ")\\b", RegexOption.IGNORE_CASE)
@@ -32,10 +34,14 @@ internal object LiveLanguage {
         .joinToString(" ")
 
     fun spokenSpelling(text: String): String {
-        val clean = text.lowercase(Locale.US).replace(apostrophes, "'")
-            .replace(Regex("\\b([a-z]+) (n t|nt)\\b"), "$1n't")
-        return contraction.replace(clean) { corrections.getValue(it.value) }
+        return repairContractions(text.lowercase(Locale.US))
     }
+
+    private fun repairContractions(text: String): String =
+        contraction.replace(text.replace(apostrophes, "'").replace(splitNegation, "$1n't").replace(separatedT, "$1't")) { match ->
+            val replacement = corrections.getValue(match.value.lowercase(Locale.US))
+            replacement.replaceFirstChar { if (match.value.first().isUpperCase()) it.uppercaseChar() else it }
+        }
 
     fun matchingKey(text: String): String {
         val english = spokenSpelling(text)
@@ -58,7 +64,7 @@ internal object LiveLanguage {
         val named = knownNames.replace(lowercase) { match ->
             namesByKey[match.value.lowercase(Locale.US).replace("'", "").replace(" ", "")] ?: match.value
         }
-        return named.replaceFirstChar { it.titlecase(Locale.US) }
+        return repairContractions(named).replaceFirstChar { it.titlecase(Locale.US) }
     }
 
     fun tokenKeys(canon: String): IntArray = canon.split(' ').filter(String::isNotEmpty).map { word ->
@@ -87,56 +93,85 @@ internal object LiveLanguage {
     }
 }
 
-internal class ContextTranslation(context: Context) {
-    private val fallback = GameTranslationPipeline(packLookup = { null }) { english ->
-        GameTranslatorEngine.consoleTranslation(context, english)
-    }
-    private val prior = ArrayDeque<String>()
-    private val cache = object : LinkedHashMap<Pair<String?, String>, String>(128, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String?, String>, String>?): Boolean = size > 128
+internal class ContextTranslation(private val mode: LiveMode, inference: (String, Int) -> String?) {
+    private val fast = GameTranslationPipeline(packLookup = { null }) { inference(it, 1) }
+    private val balanced = GameTranslationPipeline(packLookup = { null }) { inference(it, 2) }
+    private val quality = GameTranslationPipeline(packLookup = { null }) { inference(it, 4) }
+    private data class Line(val english: String, val endMs: Long)
+    private data class Key(val previous: String?, val input: String, val reduced: Boolean)
+    private val prior = ArrayDeque<Line>()
+    private val cache = object : LinkedHashMap<Key, String>(128, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, String>?): Boolean = size > 128
     }
 
-    fun remember(english: String) {
+    fun remember(english: String, endMs: Long) {
         if (prior.size == 3) prior.removeFirst()
-        prior.addLast(english)
+        prior.addLast(Line(english, endMs))
     }
 
-    fun translate(english: String, scene: String?): String? {
+    fun translate(english: String, scene: String?, startMs: Long, backlog: Boolean = false): String? {
         val text = LiveLanguage.matchingKey(english)
-        val environment = LiveLanguage.key(listOfNotNull(scene, *prior.toTypedArray()).joinToString(" "))
-        val police = Regex("\\b(police|cops|cop|sheriff|sirens|law|polis|chase)\\b").containsMatchIn(environment)
-        val literalForest = Regex("\\b(forest|woodland|trees|trail|orman|ağaç)\\b").containsMatchIn(environment)
+        val recent = prior.filter { startMs - it.endMs <= 12_000L }
+        val environment = LiveLanguage.key((listOfNotNull(scene) + recent.map(Line::english)).joinToString(" "))
+        val police = policeTerms.containsMatchIn(environment)
+        val literalForest = forestTerms.containsMatchIn(environment)
         val topical = contextualPhrases(text, police, literalForest)
         if (topical != null) return topical
-        val adjusted = if (police) english.replace(Regex("\\b(?:the heat|five[- ]o)\\b", RegexOption.IGNORE_CASE), "the police")
-            else english
-        val previous = prior.lastOrNull()?.let(::spokenPunctuation)
+        val adjusted = if (police) english.replace(policeSlang, "the police") else english
         val input = spokenPunctuation(adjusted)
-        val key = previous to input
-        return cache[key] ?: fallback.translate(TranslationInput(input, previousSubtitle = previous)).text
+        val previous = recent.lastOrNull()?.english?.let(::spokenPunctuation)
+            ?.takeIf { DialogueContext.mightNeedPrevious(input) }
+        val reduced = mode == LiveMode.FAST || backlog
+        val key = Key(previous, input, reduced)
+        val pipeline = when {
+            reduced -> fast
+            mode == LiveMode.QUALITY -> quality
+            else -> balanced
+        }
+        return cache[key] ?: pipeline.translate(TranslationInput(input, previousSubtitle = previous)).text
             ?.trim()?.takeIf { it.isNotBlank() && it.any(Char::isLetter) }?.also { cache[key] = it }
     }
 
     private fun spokenPunctuation(text: String): String {
         if (text.lastOrNull() in listOf('.', '?', '!')) return text
-        val question = Regex("^(?:do|does|did|can|could|would|will|should|is|are|were|where|why|when|how)\\s",
-            RegexOption.IGNORE_CASE).containsMatchIn(text)
-        return text + if (question) "?" else "."
+        return text + if (questionStart.containsMatchIn(text)) "?" else "."
     }
 
     private fun contextualPhrases(normal: String, police: Boolean, literalForest: Boolean): String? = when (normal) {
         "what s good", "what s up" -> "N’aber?"
+        "you good", "are you good", "you all right", "are you all right", "you alright" -> "İyi misin?"
+        "where you at", "where are you at" -> "Neredesin?"
+        "what are you talking about", "what you talking about" -> "Ne diyorsun sen?"
         "you got my back", "do you have my back" -> "Arkamı kollayacaksın, değil mi?"
         "we got to lay low", "we gotta lay low" -> "Bir süre ortalıkta görünmemeliyiz."
         "he s a snitch" -> "O bir ispiyoncu."
         "get your ass in the car" -> "Atla şu arabaya!"
         "let s bounce" -> "Hadi gidelim."
+        "hold up", "wait up", "hang on" -> "Bir dakika."
+        "heads up", "look out" -> "Dikkat!"
+        "get down" -> "Yere yat!"
+        "back off" -> "Geri çekil!"
+        "floor it" -> "Gaza bas!"
+        "my bad" -> "Benim hatam."
+        "i got to go", "i gotta go" -> "Gitmem lazım."
+        "no way" -> "Yok artık!"
         "do not bullshit me", "don t bullshit me" -> "Bana palavra sıkma."
-        "we got heat on us", "we have heat on us" -> if (police) "Polis peşimize düştü." else null
-        "this ain t worth the trouble", "this ai not worth the trouble" -> "Bunun için başımızı belaya sokmaya değmez."
+        "we got heat on us", "we have heat on us" -> if (police) "Polis peşimize düştü." else "Peşimizdeler."
+        "this ain t worth the trouble", "this ai not worth the trouble", "this is not worth the trouble" ->
+            "Bunun için başımızı belaya sokmaya değmez."
         "we are not out of the woods yet" -> if (literalForest) null else "Henüz tehlikeyi atlatmadık."
         "you set me up" -> "Bana tuzak kurdun."
         "the coast is clear" -> if (police) "Ortalık temiz." else null
         else -> null
+    }
+
+    companion object {
+        private val policeTerms = Regex("\\b(police|cops|cop|sheriff|sirens|law|polis|chase)\\b")
+        private val forestTerms = Regex("\\b(forest|woodland|trees|trail|orman|ağaç)\\b")
+        private val policeSlang = Regex("\\b(?:the heat|five[- ]o)\\b", RegexOption.IGNORE_CASE)
+        private val questionStart = Regex(
+            "^(?:(?:do|does|did|can|could|would|will|should|is|are|were)\\s+(?:i|it|you|he|she|they|we|there|the|this|that)\\b|" +
+                "(?:what|where|who|which|why|when|how)\\s+)", RegexOption.IGNORE_CASE,
+        )
     }
 }

@@ -9,9 +9,9 @@ import android.os.SystemClock
 import java.util.concurrent.CopyOnWriteArraySet
 
 internal enum class LiveMode(val label: String, val color: Int, val silenceMs: Int, val maxPhraseMs: Int) {
-    FAST("Ultra Hızlı", 0xFF68E8DF.toInt(), 265, 3700),
-    BALANCED("Akıllı Dengeli", 0xFFFF84BB.toInt(), 360, 4800),
-    QUALITY("Maksimum Kalite", 0xFFC8A6FF.toInt(), 450, 5700),
+    FAST("Ultra Hızlı", 0xFF68E8DF.toInt(), 192, 2900),
+    BALANCED("Akıllı Dengeli", 0xFFFF84BB.toInt(), 256, 3600),
+    QUALITY("Maksimum Kalite", 0xFFC8A6FF.toInt(), 320, 4400),
 }
 
 internal enum class NoiseProfile(val label: String) {
@@ -173,6 +173,9 @@ internal data class LiveState(
     val clipped: Boolean = false,
     val voice: Boolean = false,
     val lostFrames: Long = 0,
+    val recognized: Long = 0,
+    val filtered: Long = 0,
+    val skipped: Long = 0,
     val activeModel: String = "",
     val source: String = "",
     val quality: String = "",
@@ -183,6 +186,7 @@ internal data class LiveState(
     val fromStartMs: Long? = null,
     val fromEndMs: Long? = null,
     val archiveMs: Long? = null,
+    val inferenceMs: Long? = null,
     val stableEnglish: String = "",
     val mission: String? = null,
     val missionEnglish: String? = null,

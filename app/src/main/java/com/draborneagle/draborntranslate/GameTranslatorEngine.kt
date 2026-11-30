@@ -119,6 +119,27 @@ internal class GameTranslatorEngine(
             }
         }
 
+        internal fun liveConsoleTranslation(context: Context, text: String, beamWidth: Int): String? {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6)
+            val work = FutureTask(Callable {
+                if (System.nanoTime() >= deadline) null else model(context.applicationContext).translate(text, beamWidth) {
+                    System.nanoTime() >= deadline
+                }
+            })
+            // Share the loaded ONNX sessions without queuing subtitles behind pending OCR work.
+            submit(-1) { work.run() }
+            return try {
+                work.get(6, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                work.cancel(false)
+                Thread.currentThread().interrupt()
+                null
+            } catch (_: java.util.concurrent.TimeoutException) {
+                work.cancel(false)
+                null
+            }
+        }
+
         // The ONNX session is shared by live captions, Odak and the local capture inbox.
         private fun model(context: Context): TozTranslationModel =
             sharedModel ?: TozTranslationModel(unpackModel(context)).also { sharedModel = it }

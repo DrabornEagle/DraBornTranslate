@@ -33,18 +33,25 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
         environment.createSession(file.absolutePath, options)
     }
 
-    override fun translate(text: String): String? {
+    override fun translate(text: String): String? = translate(text, BEAM_WIDTH) { false }
+
+    internal fun translate(text: String, beamWidth: Int, cancelled: () -> Boolean): String? {
+        if (cancelled()) return null
         val source = tokenizer.encode(text)
         if (source.isEmpty() || source.size > MAX_INPUT_TOKENS) return null
+        val numbers = numberFacts(text)
+        val width = if (numbers.isEmpty()) beamWidth.coerceIn(1, BEAM_WIDTH) else BEAM_WIDTH
         val ids = (listOf(tokenizer.turkish) + source + EOS).map(Int::toLong).toLongArray()
         return ints(ids, longArrayOf(1, ids.size.toLong())).use { input ->
             encoder.run(mapOf("src" to input)).use { cross ->
-                decode(cross, minOf(2 * source.size + 10, MAX_INPUT_TOKENS), numberFacts(text))
+                decode(cross, minOf(2 * source.size + 10, MAX_INPUT_TOKENS), numbers, width, cancelled)
             }
         }
     }
 
-    private fun decode(cross: OrtSession.Result, steps: Int, expectedNumbers: List<String>): String? {
+    private fun decode(
+        cross: OrtSession.Result, steps: Int, expectedNumbers: List<String>, width: Int, cancelled: () -> Boolean,
+    ): String? {
         val emptyShape = longArrayOf(6, 1, 8, 0, 64)
         return OnnxTensor.createTensor(environment, FloatBuffer.allocate(0), emptyShape).use { empty ->
             var previous: OrtSession.Result? = null
@@ -55,13 +62,22 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
                 var numberPreservingText: String? = null
                 var numberPreservingScore = Float.NEGATIVE_INFINITY
                 var finished = 0
+                val row = FloatArray(VOCABULARY)
                 for (step in 0 until steps) {
+                    if (cancelled()) return null
                     val current = advance(beams, step, previous, cross, empty)
                     previous?.close()
                     previous = current
                     val logits = (current[0] as OnnxTensor).floatBuffer
-                    val next = ArrayList<Beam>(BEAM_WIDTH)
-                    for (candidate in bestCandidates(beams, logits)) {
+                    if (width == 1) {
+                        logits.get(row)
+                        val token = bestToken(row, step > 0)
+                        if (token == EOS) break
+                        beams = listOf(Beam(beams.first().tokens + token, 0f, 0))
+                        continue
+                    }
+                    val next = ArrayList<Beam>(width)
+                    for (candidate in bestCandidates(beams, logits, width, row)) {
                         val prefix = beams[candidate.parent].tokens
                         if (candidate.token == EOS) {
                             if (prefix.size == 1) continue
@@ -78,11 +94,11 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
                                 }
                             }
                             finished++
-                        } else if (next.size < BEAM_WIDTH) {
+                        } else if (next.size < width) {
                             next.add(Beam(prefix + candidate.token, candidate.score, candidate.parent))
                         }
                     }
-                    if (next.isEmpty() || finished >= BEAM_WIDTH) break
+                    if (next.isEmpty() || finished >= width) break
                     beams = next
                 }
                 numberPreservingText?.let { return@use it }
@@ -120,10 +136,15 @@ internal class TozTranslationModel(model: File) : TextTranslator, AutoCloseable 
     private fun ints(values: LongArray, shape: LongArray): OnnxTensor =
         OnnxTensor.createTensor(environment, LongBuffer.wrap(values), shape)
 
-    private fun bestCandidates(beams: List<Beam>, logits: FloatBuffer): List<Candidate> {
-        val limit = 2 * BEAM_WIDTH
+    private fun bestToken(row: FloatArray, allowEnd: Boolean): Int {
+        var best = if (allowEnd) EOS else 6
+        for (token in 6 until row.size) if (row[token] > row[best]) best = token
+        return best
+    }
+
+    private fun bestCandidates(beams: List<Beam>, logits: FloatBuffer, width: Int, row: FloatArray): List<Candidate> {
+        val limit = 2 * width
         val best = ArrayList<Candidate>(limit)
-        val row = FloatArray(VOCABULARY)
         for ((parent, beam) in beams.withIndex()) {
             logits.get(row)
             val maximum = row.max()

@@ -263,9 +263,10 @@ class LiveAudioActivity : Activity() {
             calibrate?.alpha = if (busy) .50f else 1f
             previousStatus = state.status
         }
+        if (state.status == LiveStatus.LISTENING) status?.text = if (state.voice) "Konuşma algılandı" else state.status.label
         wave?.setSignal(state.rmsDb, state.voice, state.clipped)
         meter?.text = if (state.rmsDb > -90f) "Ses seviyesi · " + state.rmsDb.toInt() + " dBFS" else "Ses seviyesi · —"
-        delay?.text = state.fromEndMs?.let { "Gecikme · " + it.coerceAtLeast(0) + " ms" } ?: "Gecikme · —"
+        delay?.text = state.fromEndMs?.let { "Son altyazı · " + it.coerceAtLeast(0) + " ms" } ?: "Son altyazı · —"
         val qualityText = if (state.clipped) "Mikrofon sesi çok yüksek." else state.quality
         quality?.let { it.text = qualityText; it.visibility = if (qualityText.isEmpty()) View.GONE else View.VISIBLE }
         notes?.let { it.text = state.note; it.visibility = if (state.note.isEmpty()) View.GONE else View.VISIBLE }
@@ -280,6 +281,10 @@ class LiveAudioActivity : Activity() {
             state.fromStartMs?.let { add("Konuşma başından · " + it + " ms") }
             state.fromEndMs?.let { add("İfade sonundan · " + it + " ms") }
             state.archiveMs?.let { add("Arşiv sorgusu · " + it + " ms") }
+            state.inferenceMs?.let { add("Türkçe çeviri · " + it + " ms") }
+            add("Algılanan ifadeler · " + state.recognized)
+            add("Düşük güvenli ifadeler · " + state.filtered)
+            add("Atlanan gecikmiş ifadeler · " + state.skipped)
             add("Kaybolan ses bloğu · " + state.lostFrames)
             if (state.thermal.isNotBlank()) add("Termal durum · " + state.thermal)
             if (state.stableEnglish.isNotBlank()) add(state.stableEnglish)

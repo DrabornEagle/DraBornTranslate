@@ -28,6 +28,7 @@ internal data class MicFrame(
     val data: FloatArray,
     val startMs: Long,
     val epoch: Long,
+    val sequence: Long,
     val db: Float,
     val clipped: Boolean,
 )
@@ -44,8 +45,8 @@ internal object MicSources {
     fun candidates(context: Context, preferred: Int? = null): List<Int> {
         val audio = context.getSystemService(AudioManager::class.java)
         val raw = audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED).equals("true", true)
-        return listOfNotNull(preferred, AudioSource.UNPROCESSED.takeIf { raw },
-            AudioSource.VOICE_RECOGNITION, AudioSource.MIC).distinct()
+        return listOfNotNull(preferred, AudioSource.VOICE_RECOGNITION,
+            AudioSource.UNPROCESSED.takeIf { raw }, AudioSource.MIC).distinct()
     }
 
     fun label(source: Int) = when (source) {
@@ -65,6 +66,7 @@ internal class LiveMicrophone(
     private val audio = context.getSystemService(AudioManager::class.java)
     private var recording: AudioRecord? = null
     private var generation = 0L
+    private var sequence = 0L
     private var thread: Thread? = null
     private val queue = ArrayBlockingQueue<MicFrame>(24)
     val lostFrames: Long get() = losses.get()
@@ -166,16 +168,14 @@ internal class LiveMicrophone(
             if (silenced) continue
             val data = converter.convert(sample)
             val measured = (liveStart + (consumed - captureSize) * 1000 / rate).coerceIn(now - 190, now)
-            offer(MicFrame(data, measured, generation, decibels(rms(data)), sample.any { abs(it.toInt()) >= 32510 }))
+            offer(MicFrame(data, measured, generation, sequence++, decibels(rms(data)), sample.any { abs(it.toInt()) >= 32510 }))
         }
     }
 
     private fun offer(frame: MicFrame) {
         if (queue.offer(frame)) return
-        losses.addAndGet((queue.size + 1).toLong())
-        queue.clear()
-        generation++
-        queue.offer(frame.copy(epoch = generation))
+        if (queue.poll() != null) losses.incrementAndGet()
+        queue.offer(frame)
     }
 
     @SuppressLint("MissingPermission")
