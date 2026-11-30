@@ -1,0 +1,64 @@
+name: Publish verified v0.7.21 assets
+
+on:
+  push:
+    branches: [release/v0.7.21-apk]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: draborntranslate-v0.7.21-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SOURCE_SHA: c44956086504ada1faf7fa8e747e8ab532de5b5a
+      RELEASE_TAG: v0.7.21
+      APK_NAME: DraBornTranslate-v0.7.21-Android-arm64.apk
+      SOURCE_NAME: DraBornTranslate-v0.7.21-Kaynak.zip
+      SUMS_NAME: DraBornTranslate-v0.7.21-SHA256.txt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'build-tools;35.0.0'
+      - name: Restore and verify the signed APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/models"
+          baseline="$(python3 -c 'import json; print(json.load(open("releases/v0.7.21/runtime-base.json"))["url"])')"
+          curl -fLsS --retry 3 "$baseline" -o "$RUNNER_TEMP/base.apk"
+          python3 release-upload/restore.py "$RUNNER_TEMP/base.apk" "$RUNNER_TEMP/models" "$RUNNER_TEMP/release/$APK_NAME"
+          apk="$RUNNER_TEMP/release/$APK_NAME"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
+            | grep -F 'certificate SHA-256 digest: 2a1caa144d305716f2b60238ddf9cd0114843adf765cf71c829daa7cad3618d5'
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+      - name: Archive the tested source and create checksums
+        run: |
+          git archive --format=zip --prefix=DraBornTranslate-v0.7.21/ "$SOURCE_SHA" > "$RUNNER_TEMP/release/$SOURCE_NAME"
+          python3 - <<'PY'
+          from os import environ
+          from pathlib import Path
+          from zipfile import ZIP_STORED, ZipFile
+          directory = Path(environ["RUNNER_TEMP"]) / "release"
+          with ZipFile(directory / environ["SOURCE_NAME"], "a") as archive:
+              archive.write(directory / "gta-spoken-index.bin.gz",
+                  "DraBornTranslate-v0.7.21/releases/v0.7.18/gta-spoken-index.bin.gz", ZIP_STORED)
+          PY
+          cd "$RUNNER_TEMP/release"
+          sha256sum "$APK_NAME" "$SOURCE_NAME" > "$SUMS_NAME"
+      - name: Publish signed update and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/release/$APK_NAME" "$RUNNER_TEMP/release/$SOURCE_NAME" "$RUNNER_TEMP/release/$SUMS_NAME" \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --latest \
+            --title "DraBornTranslate v0.7.21 · Canlı Ses Çevirisi" \
+            --notes-file releases/v0.7.21/README.md
