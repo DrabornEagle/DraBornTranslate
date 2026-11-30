@@ -27,6 +27,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.draborneagle.draborntranslate.liveaudio.LiveAudioActivity
 import com.gametranslator.gametranslator_mobile.ConsoleStudioActivity
 import com.gametranslator.gametranslator_mobile.Store
 import com.gametranslator.gametranslator_mobile.core.PackKey
@@ -62,6 +63,24 @@ class ScreenNavigationTest {
     @After
     fun restoreMissionSyncCheck() {
         missionSync.edit().putLong("nextCheck", priorMissionCheck).commit()
+    }
+
+    @Test
+    fun liveAudioDashboardOpensFromHomeAndShowsLatencyDiagnostics() {
+        ActivityScenario.launch(HomeActivity::class.java).use {
+            waitFor { resumed() is HomeActivity }
+            click("Canlı Ses Çevirisi")
+            waitFor { resumed() is LiveAudioActivity && hasText("Canlı Çeviriyi Başlat") }
+            assertTrue(hasText("Son altyazı · —"))
+            click("Teknik bilgileri göster")
+            waitFor {
+                resumed()?.window?.decorView?.findChild { view ->
+                    view is TextView && view.text.contains("Algılanan ifadeler · 0") &&
+                        view.text.contains("Atlanan gecikmiş ifadeler · 0")
+                } != null
+            }
+            onMain { resumed()?.finish() }
+        }
     }
 
     @Test
@@ -596,13 +615,14 @@ class ScreenNavigationTest {
             ActivityScenario.launch(CaptureInboxActivity::class.java).use {
                 waitFor { firstCapture()?.endsWith("/${clip.lastPathSegment}") == true }
                 openFirstCapture()
-                waitFor { resumed()?.intent?.data?.lastPathSegment == clip.lastPathSegment }
                 waitFor {
-                    resumed()?.window?.decorView?.findChild { view ->
-                        view.isShown && view.contentDescription == "Klip konumu"
+                    resumed() is CaptureInboxActivity && resumed()?.window?.decorView?.findChild { view ->
+                        view.isShown && view.contentDescription == "Klip. Yatay tam ekran aç"
                     } != null
                 }
                 screenshot("07-son-ps-app-klibi")
+                click("Kareyi aç")
+                waitFor { resumed() is FocusActivity && resumed()?.intent?.data == clip }
                 onMain { resumed()?.finish() }
             }
         } finally {
