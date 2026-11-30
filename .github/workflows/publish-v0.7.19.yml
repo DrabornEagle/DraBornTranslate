@@ -1,0 +1,55 @@
+name: Publish verified v0.7.19 assets
+
+on:
+  push:
+    branches: [release/v0.7.19-apk]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: draborntranslate-v0.7.19-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SOURCE_SHA: 84492d0919cec209b9f7f46ae5dcafb4e73d40ce
+      RELEASE_TAG: v0.7.19
+      APK_NAME: DraBornTranslate-v0.7.19-Android-arm64.apk
+      SOURCE_NAME: DraBornTranslate-v0.7.19-Kaynak.zip
+      SUMS_NAME: DraBornTranslate-v0.7.19-SHA256.txt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Restore the signed APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          curl -fLsS --retry 3 https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.18/DraBornTranslate-v0.7.18-Android-arm64.apk -o "$RUNNER_TEMP/base.apk"
+          python3 release-upload/restore.py "$RUNNER_TEMP/base.apk" "$RUNNER_TEMP/release/$APK_NAME"
+      - name: Archive tested source
+        run: |
+          git archive --format=zip --prefix=DraBornTranslate-v0.7.19/ "$SOURCE_SHA" > "$RUNNER_TEMP/release/$SOURCE_NAME"
+          python3 - <<'PY'
+          from os import environ
+          from pathlib import Path
+          from zipfile import ZIP_STORED, ZipFile
+          directory=Path(environ["RUNNER_TEMP"])/"release"
+          with ZipFile(directory/environ["SOURCE_NAME"],"a") as bundle:
+              bundle.write(directory/"gta-spoken-index.bin.gz", "DraBornTranslate-v0.7.19/releases/v0.7.18/gta-spoken-index.bin.gz", ZIP_STORED)
+          PY
+          cd "$RUNNER_TEMP/release"
+          sha256sum "$APK_NAME" "$SOURCE_NAME" > "$SUMS_NAME"
+      - name: Publish the signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/release/$APK_NAME" "$RUNNER_TEMP/release/$SOURCE_NAME" "$RUNNER_TEMP/release/$SUMS_NAME" \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --latest \
+            --title "DraBornTranslate v0.7.19 · Canlı Ses Çevirisi" \
+            --notes-file releases/v0.7.19/README.md
