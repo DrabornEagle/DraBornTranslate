@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package com.draborneagle.draborntranslate
+
+import com.draborneagle.draborntranslate.camera.CameraLine
+import com.draborneagle.draborntranslate.camera.CameraMode
+import com.draborneagle.draborntranslate.camera.CameraOutput
+import com.draborneagle.draborntranslate.camera.CameraText
+import com.draborneagle.draborntranslate.camera.CameraTranslationSession
+import com.draborneagle.draborntranslate.camera.cameraRegion
+import com.draborneagle.draborntranslate.camera.cameraText
+import com.draborneagle.draborntranslate.camera.cameraTranslationMatches
+import com.gametranslator.gametranslator_mobile.core.TextBox
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CameraTranslationTest {
+    private val box = TextBox(.25, .78, .75, .82)
+
+    @Test fun `subtitle area joins a wrapped line and ignores HUD noise`() {
+        val lines = listOf(
+            CameraLine("SELECT", TextBox(.42, .9, .57, .94), 0, .98f),
+            CameraLine("Jason: Don't turn", box, 1, .91f),
+            CameraLine("left at the bridge.", TextBox(.32, .83, .68, .87), 1, .88f),
+            CameraLine("Pause menu", TextBox(.06, .05, .3, .1), 2, .98f),
+            CameraLine("random letters?", TextBox(.2, .88, .8, .92), 3, .31f),
+        )
+        val result = cameraText(lines, CameraMode.SUBTITLES.defaultRegion, CameraMode.SUBTITLES).single()
+        assertEquals("Jason: Don't turn left at the bridge.", result.source)
+        assertEquals(TextBox(.25, .78, .75, .87), result.box)
+    }
+
+    @Test fun `screen area keeps separate text blocks, including short controls`() {
+        val lines = listOf(
+            CameraLine("GOAL", TextBox(.12, .10, .30, .15), 0, .96f),
+            CameraLine("Meet Lucia at the pier", TextBox(.1, .16, .4, .20), 0, .96f),
+            CameraLine("BACK", TextBox(.70, .80, .88, .85), 1, .90f),
+            CameraLine("Outside the camera region", TextBox(.21, .97, .83, 1.0), 2, .99f),
+        )
+        val result = cameraText(lines, CameraMode.SCREEN.defaultRegion, CameraMode.SCREEN)
+        assertEquals(listOf("GOAL Meet Lucia at the pier", "BACK"), result.map { it.source })
+    }
+
+    @Test fun `area selection accepts reverse drags and rejects taps`() {
+        assertEquals(TextBox(0.0, .30, .80, 1.0), cameraRegion(.80, 1.1, -.03, .30))
+        assertNull(cameraRegion(.35, .35, .37, .37))
+    }
+
+    @Test fun `late replies cannot replace the next subtitle and the next request has context`() {
+        val pending = mutableListOf<Request>()
+        var screen = CameraOutput()
+        var time = 1000L
+        val camera = CameraTranslationSession({ time }, { input, current, done -> pending.add(Request(input, current, done)) }) {
+            screen = it
+        }
+        val first = CameraText("Who has the keys?", box)
+        val second = CameraText("I do.", box)
+        camera.read(listOf(first))
+        assertTrue(pending.isEmpty())
+        time += 170
+        camera.read(listOf(first))
+        val stale = pending.single()
+        assertTrue(stale.current())
+        time += 170
+        camera.read(listOf(second))
+        time += 170
+        camera.read(listOf(second))
+        assertFalse(stale.current())
+        stale.done(TranslationReply("Anahtarlar kimde?"))
+        assertTrue(screen.showing.isEmpty())
+        val next = pending.last()
+        assertEquals("Who has the keys?", next.input.previousSubtitle)
+        next.done(TranslationReply("Bende."))
+        assertEquals("Bende.", screen.showing.single().turkish)
+        camera.read(emptyList())
+        time += 640
+        camera.read(emptyList())
+        assertTrue(screen.showing.isEmpty())
+    }
+
+    @Test fun `the semantic check protects direction destination question and negation`() {
+        assertTrue(cameraTranslationMatches("Turn right at dock 12, Lucia.", "12 numaralı iskelede sağa dön, Lucia."))
+        assertFalse(cameraTranslationMatches("Turn right at dock 12, Lucia.", "12 numaralı iskelede sola dön, Lucia."))
+        assertFalse(cameraTranslationMatches("Turn right at dock 12, Lucia.", "21 numaralı iskelede sağa dön, Lucia."))
+        assertFalse(cameraTranslationMatches("Jason: Do you see her?", "Jason: Onu görüyorsun."))
+        assertTrue(cameraTranslationMatches("Don't open the gate!", "Kapıyı açma!"))
+        assertFalse(cameraTranslationMatches("Don't open the gate!", "Kapıyı aç!"))
+        assertTrue(cameraTranslationMatches("Meet me at 7:30 p.m.", "Saat 19:30'da buluşalım."))
+    }
+
+    private data class Request(val input: TranslationInput, val current: () -> Boolean, val done: (TranslationReply) -> Unit)
+}

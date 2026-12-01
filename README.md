@@ -4,11 +4,15 @@
   <img src="app/src/main/res/drawable-nodpi/brand_mark.webp" width="68" height="68" alt="">
   <h1>DraBornTranslate</h1>
   <p><strong>PlayStation oyunlarını Türkçe oku.</strong><br>Canlı altyazı, oyun içi metin çevirisi ve PS App yakalamaları.</p>
-  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.21/DraBornTranslate-v0.7.21-Android-arm64.apk"><img src="https://img.shields.io/badge/ANDROID-v0.7.21%20APK-74F0D0?style=for-the-badge&amp;logo=android&amp;logoColor=74F0D0&amp;labelColor=161529" alt="v0.7.21 imzalı APK’yı indir"></a>
+  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.22/DraBornTranslate-v0.7.22-Android-arm64.apk"><img src="https://img.shields.io/badge/ANDROID-v0.7.22%20APK-74F0D0?style=for-the-badge&amp;logo=android&amp;logoColor=74F0D0&amp;labelColor=161529" alt="v0.7.22 imzalı APK’yı indir"></a>
   <a href="docs/KURULUM.md"><img src="https://img.shields.io/badge/KURULUM-REHBER%C4%B0-BDA5FF?style=for-the-badge&amp;labelColor=161529" alt="Kurulum rehberi"></a>
-  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.21"><img src="https://img.shields.io/badge/S%C3%9CR%C3%9CM-NOTLARI-FFB59B?style=for-the-badge&amp;labelColor=161529" alt="v0.7.21 sürüm notları"></a>
+  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.22"><img src="https://img.shields.io/badge/S%C3%9CR%C3%9CM-NOTLARI-FFB59B?style=for-the-badge&amp;labelColor=161529" alt="v0.7.22 sürüm notları"></a>
   <p><sub>İmzalı APK · Android 10+ · ARM64</sub></p>
 </div>
+
+## Portal için Canlı Kamera Çevirisi
+
+**Ana ekran → Canlı Kamera Çevirisi → Kamerayı aç** yolunu izle ve telefonun arka kamerasını Portal’a tut. GTA 6’da İngilizce altyazıları aç. **Altyazı** modu konuşmaları Türkçe gösterir. **Ekran metni** modu görev, menü ve telefon yazılarının Türkçesini kamera görüntüsüne yerleştirir. **Alan seç** ile okunacak bölgeyi çiz. [Kamera kullanımı ve v0.7.22 sürüm notları](releases/v0.7.22/README.md)
 
 ## Portal için Canlı Ses Çevirisi
 
@@ -59,6 +63,7 @@ Görev Ara/Oku, görevleri Türkçe ve İngilizce ad, harita başlığı ve tekn
 | --- | --- | --- |
 | PS5 ve TV | **PS5 ve TV’ye bağlan** | Telefon ya da aynı ağdaki TV tarayıcısı |
 | PlayStation Portal | **Portal’a bağlan** | PlayStation App yayını, telefon ya da desteklenen Portal yan paneli |
+| PlayStation Portal veya TV | **Canlı Kamera Çevirisi** | Arka kamerayla okunan Türkçe altyazı ve ekran metni |
 | Telefondaki PS Remote Play | **Telefonda oyna** | Oyun görüntüsünün üzerinde altyazı |
 
 - **Canlı altyazı** oyun metnini telefonda okur ve Türkçeye çevirir. **Oyun paketleri → GTA 6 altyazı paketini indir** yoluyla GTA 6 canlı altyazı paketini ekleyebilirsin. Pakete uyan satırlar yerel tablodan, diğer metinler cihazdaki Töz-Çevir modelinden gelir.
@@ -68,10 +73,10 @@ Görev Ara/Oku, görevleri Türkçe ve İngilizce ad, harita başlığı ve tekn
 
 ## İndir ve kur
 
-1. [DraBornTranslate v0.7.21 imzalı APK’yı indir](https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.21/DraBornTranslate-v0.7.21-Android-arm64.apk).
+1. [DraBornTranslate v0.7.22 imzalı APK’yı indir](https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.22/DraBornTranslate-v0.7.22-Android-arm64.apk).
 2. APK’yı Android telefonunda aç. Önceki v5 serisi kurulumunun üzerine yükleyebilirsin.
-3. Portal hoparlörünü dinlemek için **Canlı Ses Çevirisi** seçeneğini aç. Görüntü çevirisi için ana ekrandan bağlantını seç. [PS5, Portal ve Remote Play kurulum adımları](docs/KURULUM.md).
+3. Portal ekranını kamerayla okumak için **Canlı Kamera Çevirisi** seçeneğini aç. [PS5, Portal ve Remote Play kurulum adımları](docs/KURULUM.md).
 
 ## Derleme ve kaynaklar
 
-[Android derlemesi](https://github.com/DrabornEagle/DraBornTranslate/actions/workflows/android.yml) · [Bu sürümün kaynakları ve derlemesi](releases/v0.7.21/README.md) · [Çeviri bileşeni eşitleme](https://github.com/DrabornEagle/DraBornTranslate/actions/workflows/translation-sync.yml)
+[Android derlemesi](https://github.com/DrabornEagle/DraBornTranslate/actions/workflows/android.yml) · [Bu sürümün kaynakları ve derlemesi](releases/v0.7.22/README.md) · [Çeviri bileşeni eşitleme](https://github.com/DrabornEagle/DraBornTranslate/actions/workflows/translation-sync.yml)

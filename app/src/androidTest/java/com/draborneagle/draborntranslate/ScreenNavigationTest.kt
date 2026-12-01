@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
@@ -27,16 +28,22 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.draborneagle.draborntranslate.camera.PortalCameraActivity
 import com.draborneagle.draborntranslate.liveaudio.DialoguePunctuation
 import com.draborneagle.draborntranslate.liveaudio.LiveAudioActivity
 import com.draborneagle.draborntranslate.liveaudio.LiveLanguage
 import com.gametranslator.gametranslator_mobile.ConsoleStudioActivity
 import com.gametranslator.gametranslator_mobile.Store
 import com.gametranslator.gametranslator_mobile.core.PackKey
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -82,6 +89,42 @@ class ScreenNavigationTest {
                 } != null
             }
             onMain { resumed()?.finish() }
+        }
+    }
+
+    @Test
+    fun cameraTranslationOpensFromHomeAndOffersBothReadingModes() {
+        ActivityScenario.launch(HomeActivity::class.java).use {
+            waitFor { resumed() is HomeActivity }
+            click("Canlı Kamera Çevirisi")
+            waitFor { resumed() is PortalCameraActivity && hasText("Kamerayı aç") }
+            assertTrue(hasText("Altyazı"))
+            assertTrue(hasText("Ekran metni"))
+            click("Ekran metni")
+            onMain { resumed()?.finish() }
+        }
+    }
+
+    @Test
+    fun bundledCameraOcrReadsAnEnglishSubtitleFromAnImage() {
+        val frame = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        val detector = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            val line = "Meet me at the bridge."
+            Canvas(frame).apply {
+                drawColor(Color.BLACK)
+                drawText(line, 640f, 612f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = 42f
+                    textAlign = Paint.Align.CENTER
+                })
+            }
+            val result = Tasks.await(detector.process(InputImage.fromBitmap(frame, 0)), 12, TimeUnit.SECONDS)
+            assertEquals(line, result.text)
+            assertTrue(result.textBlocks.single().boundingBox!!.top > 550)
+        } finally {
+            detector.close()
+            frame.recycle()
         }
     }
 

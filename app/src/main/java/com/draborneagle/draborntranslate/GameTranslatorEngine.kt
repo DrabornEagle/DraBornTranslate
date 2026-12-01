@@ -5,9 +5,13 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.draborneagle.draborntranslate.camera.cameraTranslationMatches
 import com.draborneagle.draborntranslate.liveaudio.LiveMeaning
+import com.gametranslator.gametranslator_mobile.core.GamePackLibrary
 import com.gametranslator.gametranslator_mobile.core.PackLookup
 import com.gametranslator.gametranslator_mobile.core.PackTranslation
+import com.gametranslator.gametranslator_mobile.core.TextMatch
+import com.gametranslator.gametranslator_mobile.core.UiPrompts
 import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -44,13 +48,10 @@ internal class GameTranslatorEngine(
             if (closed) return@execute
             val result = runCatching {
                 val library = ImportedGamePack.library(app, profile)
-                val exact = PackTranslation.match(input.text) { line ->
-                    PackLookup.match(line, find = library::find)
-                }
+                val exact = exactPack(library, input.text)
                 val match = exact ?: PackTranslation.match(library, input.text)
                     ?.takeIf { candidate ->
-                        com.gametranslator.gametranslator_mobile.core.TextMatch.endsQuestion(input.text) ==
-                            com.gametranslator.gametranslator_mobile.core.TextMatch.endsQuestion(candidate.text)
+                        TextMatch.endsQuestion(input.text) == TextMatch.endsQuestion(candidate.text)
                     }
                 match?.text?.trim()?.takeIf(String::isNotEmpty)?.let {
                     TranslationReply(it, fromPack = true, packId = match.packId ?: library.searchScope)
@@ -63,6 +64,63 @@ internal class GameTranslatorEngine(
     override fun translate(input: TranslationInput, done: (TranslationReply) -> Unit) {
         lookupPack(input) { known ->
             if (known != null) done(known) else translateFallback(input, done)
+        }
+    }
+
+    fun translateCamera(input: TranslationInput, current: () -> Boolean, done: (TranslationReply) -> Unit) {
+        fun wanted() = !closed && current()
+        fun complete(reply: TranslationReply = TranslationReply()) {
+            main.post { if (!closed) done(reply) }
+        }
+        packExecutor.execute {
+            if (!wanted()) {
+                complete()
+                return@execute
+            }
+            val source = input.text
+            val needsContext = !input.previousSubtitle.isNullOrBlank() && DialogueContext.mightNeedPrevious(source)
+            val hud = if (input.readingArea == ReadingArea.GAME_TEXT) UiPrompts.translate(source) else null
+            if (hud != null) {
+                complete(TranslationReply(text = hud))
+                return@execute
+            }
+            val library = ImportedGamePack.library(app, profile)
+            val match = if (needsContext) null else runCatching {
+                val exact = exactPack(library, source)?.takeIf { cameraTranslationMatches(source, it.text) }
+                exact ?: if (input.readingArea == ReadingArea.SUBTITLES && TextMatch.normalize(source).count { it == ' ' } >= 3) {
+                    PackTranslation.match(library, source)?.takeIf { cameraTranslationMatches(source, it.text) }
+                } else null
+            }.getOrNull()
+            if (match != null) {
+                complete(TranslationReply(Gta6Profile.localizeSpeaker(match.text), fromPack = true,
+                    packId = match.packId ?: library.searchScope))
+                return@execute
+            }
+            submit(priority = if (input.readingArea == ReadingArea.SUBTITLES) 0 else 1) {
+                if (!wanted()) {
+                    complete()
+                    return@submit
+                }
+                val reply = runCatching {
+                    val pipeline = GameTranslationPipeline(
+                        packLookup = { text ->
+                            if (needsContext && DialogueContext.mightNeedPrevious(text)) null
+                            else exactPack(library, text)?.takeIf { cameraTranslationMatches(text, it.text) }
+                        },
+                        model = { text ->
+                            if (!wanted()) null else {
+                                val meaning = LiveMeaning(text, preserveNames = false)
+                                model(app).translateDialogue(text, 4, meaning::accepts) { !wanted() }
+                            }
+                        },
+                    )
+                    val translated = pipeline.translate(input).text
+                        ?.takeIf { cameraTranslationMatches(source, it) }
+                        ?.let(Gta6Profile::localizeSpeaker)
+                    TranslationReply(text = translated)
+                }.onFailure { Log.w(TAG, "Kamera metni çevrilemedi", it) }.getOrDefault(TranslationReply())
+                complete(reply)
+            }
         }
     }
 
@@ -95,6 +153,10 @@ internal class GameTranslatorEngine(
     }
 
     companion object {
+        private fun exactPack(library: GamePackLibrary, text: String) = PackTranslation.match(text) { line ->
+            PackLookup.match(line, find = library::find)
+        }
+
         private val packExecutor = Executors.newSingleThreadExecutor()
         private val sequence = AtomicLong()
         private val inference = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue())

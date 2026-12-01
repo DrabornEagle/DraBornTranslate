@@ -29,6 +29,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.draborneagle.draborntranslate.camera.PortalCameraActivity
 import com.draborneagle.draborntranslate.liveaudio.LiveAudioEntry
 import com.gametranslator.gametranslator_mobile.ConsoleStudioActivity
 
@@ -296,6 +297,10 @@ class HomeActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         content.addView(homeCover(connectionStatus))
+        content.addBelow(navTile(
+            "Canlı Kamera Çevirisi", "Portal’daki altyazıları ve oyun yazılarını Türkçe oku",
+            R.drawable.ic_camera_translate, Palette.mint, 0xFF183944.toInt() to 0xFF281C42.toInt(),
+        ) { open(PortalCameraActivity::class.java) }, 12)
         LiveAudioEntry.add(this, content)
         content.addBelow(copy("Bağlantılar", 22, Palette.white, true).apply { isAccessibilityHeading = true }, 18)
         content.addBelow(actionRow(

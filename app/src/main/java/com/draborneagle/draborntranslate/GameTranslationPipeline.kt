@@ -144,7 +144,7 @@ private fun resolveDirection(source: String, previous: String?): String {
 private val clockTime = Regex("""\b(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*([ap])\.?m\b""", RegexOption.IGNORE_CASE)
 private val numberedDock = Regex("""\b(?:the )?dock (\d{1,3})\b""", RegexOption.IGNORE_CASE)
 
-private fun normalizeTime(text: String): String = clockTime.replace(text) { match ->
+internal fun normalizeTime(text: String): String = clockTime.replace(text) { match ->
     val (hour, minute, period) = match.destructured
     val hour24 = hour.toInt() % 12 + if (period.equals("p", ignoreCase = true)) 12 else 0
     "${hour24.toString().padStart(2, '0')}:${minute.ifEmpty { "00" }}"
