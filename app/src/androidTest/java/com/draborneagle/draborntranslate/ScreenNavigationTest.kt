@@ -196,7 +196,7 @@ class ScreenNavigationTest {
             click("Bölüm 1")
             click("İngilizce")
             waitFor { hasText("Main mission") && hasText("Chapter 1") }
-            onMain { (resumed()?.window?.decorView?.findChild { it is EditText } as EditText).setText("Gone Fishing") }
+            onMain { (resumed()?.window?.decorView?.findChild { it is EditText } as EditText).setText("gone fishing") }
             waitFor { hasText("Gone Fishing") }
             assertNotNull(onMain {
                 resumed()?.window?.decorView?.findChild { it.contentDescription == "Mission marker" }
