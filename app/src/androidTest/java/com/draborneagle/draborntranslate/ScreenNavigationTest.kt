@@ -189,6 +189,8 @@ class ScreenNavigationTest {
         ActivityScenario.launch(HomeActivity::class.java).use {
             waitFor { resumed() is HomeActivity }
             click("Görev Ara/Oku")
+            waitFor { resumed() is GtaMissionSearchActivity && hasText("Türkçe") }
+            click("Türkçe")
             waitFor { hasText("Ana görev") && hasText("Yan görev") && hasText("Bölüm 1") }
             click("Ana görev")
             click("Bölüm 1")
