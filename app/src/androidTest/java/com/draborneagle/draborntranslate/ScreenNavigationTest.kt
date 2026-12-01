@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -23,12 +25,14 @@ import android.widget.GridView
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.camera.view.PreviewView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.draborneagle.draborntranslate.camera.PortalCameraActivity
+import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
 import com.draborneagle.draborntranslate.liveaudio.DialoguePunctuation
 import com.draborneagle.draborntranslate.liveaudio.LiveAudioActivity
 import com.draborneagle.draborntranslate.liveaudio.LiveLanguage
@@ -94,34 +98,61 @@ class ScreenNavigationTest {
 
     @Test
     fun cameraTranslationOpensFromHomeAndOffersBothReadingModes() {
-        ActivityScenario.launch(HomeActivity::class.java).use {
-            waitFor { resumed() is HomeActivity }
-            click("Canlı Kamera Çevirisi")
-            waitFor { resumed() is PortalCameraActivity && hasText("Kamerayı aç") }
-            assertTrue(hasText("Altyazı"))
-            assertTrue(hasText("Ekran metni"))
-            click("Ekran metni")
-            onMain { resumed()?.finish() }
+        val settings = app.getSharedPreferences("portal_camera", Context.MODE_PRIVATE)
+        val oldOrientation = settings.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
+        settings.edit().putInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT).commit()
+        try {
+            ActivityScenario.launch(HomeActivity::class.java).use {
+                waitFor { resumed() is HomeActivity }
+                click("Canlı Kamera Çevirisi")
+                waitFor { resumed() is PortalCameraActivity && hasText("Yatay") }
+                assertTrue(hasText("Altyazı"))
+                assertTrue(hasText("Ekran metni"))
+                assertTrue(hasText("Odakla"))
+                assertTrue(hasText("Parlaklık"))
+                assertEquals(PreviewView.ScaleType.FIT_CENTER, onMain {
+                    (resumed()?.window?.decorView?.findChild { it is PreviewView } as? PreviewView)?.scaleType
+                })
+                click("Yatay")
+                waitFor {
+                    val activity = resumed() as? PortalCameraActivity
+                    activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE && hasText("Dikey")
+                }
+                click("Ekran metni")
+                click("Dikey")
+                waitFor {
+                    val activity = resumed() as? PortalCameraActivity
+                    activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_PORTRAIT && hasText("Yatay")
+                }
+                onMain { resumed()?.finish() }
+            }
+        } finally {
+            settings.edit().putInt("orientation", oldOrientation).commit()
         }
     }
 
     @Test
-    fun bundledCameraOcrReadsAnEnglishSubtitleFromAnImage() {
-        val frame = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+    fun bundledCameraOcrReadsAnEnglishSubtitleFromABrightCrop() {
+        val frame = Bitmap.createBitmap(1280, 210, Bitmap.Config.ARGB_8888)
         val detector = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             val line = "Meet me at the bridge."
             Canvas(frame).apply {
-                drawColor(Color.BLACK)
-                drawText(line, 640f, 612f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
+                drawColor(Color.rgb(181, 181, 181))
+                drawText(line, 640f, 132f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(213, 213, 213)
                     textSize = 42f
                     textAlign = Paint.Align.CENTER
                 })
             }
+            val pixels = IntArray(frame.width * frame.height)
+            frame.getPixels(pixels, 0, frame.width, 0, 0, frame.width, frame.height)
+            val luma = ByteArray(pixels.size) { (pixels[it] and 255).toByte() }
+            val prepared = cameraSubtitlePixels(luma, frame.width, frame.height)
+            frame.setPixels(prepared, 0, frame.width, 0, 0, frame.width, frame.height)
             val result = Tasks.await(detector.process(InputImage.fromBitmap(frame, 0)), 12, TimeUnit.SECONDS)
             assertEquals(line, result.text)
-            assertTrue(result.textBlocks.single().boundingBox!!.top > 550)
+            assertTrue(result.textBlocks.single().boundingBox!!.top in 75..120)
         } finally {
             detector.close()
             frame.recycle()

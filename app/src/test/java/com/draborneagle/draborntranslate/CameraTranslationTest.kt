@@ -6,7 +6,9 @@ import com.draborneagle.draborntranslate.camera.CameraMode
 import com.draborneagle.draborntranslate.camera.CameraOutput
 import com.draborneagle.draborntranslate.camera.CameraText
 import com.draborneagle.draborntranslate.camera.CameraTranslationSession
+import com.draborneagle.draborntranslate.camera.cameraReadingRegion
 import com.draborneagle.draborntranslate.camera.cameraRegion
+import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
 import com.draborneagle.draborntranslate.camera.cameraText
 import com.draborneagle.draborntranslate.camera.cameraTranslationMatches
 import com.gametranslator.gametranslator_mobile.core.TextBox
@@ -46,6 +48,27 @@ class CameraTranslationTest {
     @Test fun `area selection accepts reverse drags and rejects taps`() {
         assertEquals(TextBox(0.0, .30, .80, 1.0), cameraRegion(.80, 1.1, -.03, .30))
         assertNull(cameraRegion(.35, .35, .37, .37))
+    }
+
+    @Test fun `a fitted preview keeps the reading area inside the image`() {
+        val image = TextBox(.0, .16, 1.0, .81)
+        val beneathImage = TextBox(.15, .86, .85, .99)
+        val defaultBand = cameraReadingRegion(image, CameraMode.SUBTITLES, beneathImage)
+        assertEquals(.55, defaultBand.top, .000001)
+        assertTrue(defaultBand.bottom < image.bottom)
+
+        val overlapping = TextBox(.14, .72, .94, .91)
+        assertEquals(TextBox(.14, .72, .94, .81), cameraReadingRegion(image, CameraMode.SUBTITLES, overlapping))
+    }
+
+    @Test fun `subtitle strokes remain separate on a bright camera crop`() {
+        val luma = ByteArray(32 * 12) { 180.toByte() }
+        for (y in 3..8) for (x in 12..15) luma[y * 32 + x] = 209.toByte()
+        val prepared = cameraSubtitlePixels(luma, 32, 12)
+        val stroke = prepared[4 * 32 + 13] and 255
+        val background = prepared[4 * 32 + 7] and 255
+        assertTrue(stroke - background >= 100)
+        assertEquals(luma.size, prepared.size)
     }
 
     @Test fun `late replies cannot replace the next subtitle and the next request has context`() {

@@ -4,11 +4,11 @@ package com.draborneagle.draborntranslate.camera
 import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -25,17 +25,17 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.mlkit.vision.MlKitAnalyzer
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
@@ -58,15 +58,18 @@ import com.draborneagle.draborntranslate.row
 import com.draborneagle.draborntranslate.stack
 import com.draborneagle.draborntranslate.titleBar
 import com.gametranslator.gametranslator_mobile.core.TextBox
-import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class PortalCameraActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("portal_camera", MODE_PRIVATE) }
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private val translator by lazy { GameTranslatorEngine(this, GameReadingProfile.GTA_6) }
     private val recognizer = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private val cameraWorker = Executors.newSingleThreadExecutor()
     private val session by lazy {
         CameraTranslationSession(SystemClock::elapsedRealtime, translator::translateCamera) { frame ->
             output = frame
@@ -77,16 +80,19 @@ class PortalCameraActivity : ComponentActivity() {
     private lateinit var preview: PreviewView
     private lateinit var overlay: CameraOverlay
     private lateinit var mode: CameraMode
-    private lateinit var region: TextBox
+    private var region: TextBox? = null
+    private lateinit var readingRegion: TextBox
     private lateinit var status: TextView
     private lateinit var caption: TextView
     private lateinit var original: TextView
     private lateinit var guide: TextView
     private lateinit var cameraButton: Button
     private lateinit var regionButton: Button
+    private lateinit var focusButton: Button
     private lateinit var modeButtons: Map<CameraMode, Button>
     private lateinit var packButton: Button
     private var controller: LifecycleCameraController? = null
+    private var frameAnalyzer: CameraFrameAnalyzer? = null
     private var wanted = false
     private var resumed = false
     private var streaming = false
@@ -95,6 +101,10 @@ class PortalCameraActivity : ComponentActivity() {
     private var failure: String? = null
     private var packReady = false
     private var output = CameraOutput()
+    private var refocus = false
+    private var focusStatus: String? = null
+    private var focusRequest = 0L
+    private var focusNotice = 0L
 
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         wanted = granted
@@ -105,8 +115,10 @@ class PortalCameraActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setCameraOrientation(preferences.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR))
         mode = CameraMode.entries.firstOrNull { it.name == preferences.getString("mode", null) } ?: CameraMode.SUBTITLES
         region = savedRegion()
+        readingRegion = region ?: mode.defaultRegion
         showEnglish = preferences.getBoolean("showEnglish", false)
         wanted = savedInstanceState?.getBoolean("cameraWanted") ?: hasCameraPermission()
         createScreen()
@@ -135,6 +147,7 @@ class PortalCameraActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cameraWorker.shutdown()
         if (recognizer.isInitialized()) recognizer.value.close()
         translator.close()
         super.onDestroy()
@@ -153,47 +166,24 @@ class PortalCameraActivity : ComponentActivity() {
         translator.prepare {}
         val camera = LifecycleCameraController(this)
         controller = camera
-        val detector = recognizer.value
-        val analyzer = MlKitAnalyzer(listOf(detector), ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED,
-            mainExecutor) { result ->
-            if (controller !== camera || !streaming || editing) return@MlKitAnalyzer
-            val reading = result.getValue(detector)
-            if (reading == null) {
-                if (failure == null) {
-                    failure = "Yazı okunamadı. Kamerayı yeniden açmayı deneyin."
-                    session.reset(mode)
-                }
-                return@MlKitAnalyzer
-            }
-            failure = null
-            session.read(cameraText(readLines(reading), region, mode))
-        }
+        val analyzer = CameraFrameAnalyzer(recognizer.value, mainExecutor) { result ->
+            if (controller === camera && streaming && !editing) onFrameReading(result)
+        }.also { frameAnalyzer = it }
         try {
             camera.cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
             camera.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
             camera.imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+            camera.imageAnalysisOutputImageFormat = ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
             camera.imageAnalysisResolutionSelector = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                .setResolutionStrategy(ResolutionStrategy(Size(1280, 720),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()
-            camera.setImageAnalysisAnalyzer(mainExecutor, object : ImageAnalysis.Analyzer {
-                private var lastRead = 0L
-
-                override fun analyze(image: ImageProxy) {
-                    val now = SystemClock.elapsedRealtime()
-                    if (controller !== camera || editing || now - lastRead < SCAN_INTERVAL_MS) {
-                        image.close()
-                        return
-                    }
-                    lastRead = now
-                    analyzer.analyze(image)
-                }
-
-                override fun getTargetCoordinateSystem() = analyzer.targetCoordinateSystem
-                override fun updateTransform(matrix: Matrix?) = analyzer.updateTransform(matrix)
-            })
+                .setResolutionStrategy(ResolutionStrategy(Size(1920, 1080),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build()
+            camera.setImageAnalysisAnalyzer(cameraWorker, analyzer)
             preview.controller = camera
             camera.bindToLifecycle(this)
+            camera.tapToFocusState.observe(this) { state ->
+                if (controller === camera && streaming) onTapFocusState(state)
+            }
             val initial = camera.initializationFuture
             initial.addListener({
                 if (controller === camera) runCatching {
@@ -230,8 +220,16 @@ class PortalCameraActivity : ComponentActivity() {
         streaming = false
         val previous = controller
         controller = null
+        frameAnalyzer?.request = null
+        frameAnalyzer = null
+        refocus = false
+        focusRequest++
+        focusNotice++
+        focusStatus = null
+        overlay.focus = null
         previous?.clearImageAnalysisAnalyzer()
         previous?.cameraInfo?.cameraState?.removeObservers(this)
+        previous?.tapToFocusState?.removeObservers(this)
         preview.controller = null
         previous?.unbind()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -239,18 +237,117 @@ class PortalCameraActivity : ComponentActivity() {
         session.reset(mode)
     }
 
-    private fun readLines(reading: Text): List<CameraLine> {
-        val width = preview.width.toDouble()
-        val height = preview.height.toDouble()
-        if (width == 0.0 || height == 0.0) return emptyList()
-        return reading.textBlocks.flatMapIndexed { index, block ->
-            block.lines.mapNotNull { item ->
-                val box = item.boundingBox ?: return@mapNotNull null
-                if (box.height() < dp(5)) return@mapNotNull null
-                CameraLine(item.text, TextBox(box.left / width, box.top / height,
-                    box.right / width, box.bottom / height), index, item.confidence)
+    private fun updateFrameRequest() {
+        val analyzer = frameAnalyzer ?: return
+        val next = if (streaming && !editing && preview.width > 0 && preview.height > 0) {
+            CameraFrameRequest(preview.width, preview.height, mode, region)
+        } else null
+        if (analyzer.request != next) analyzer.request = next
+    }
+
+    private fun onFrameReading(frame: CameraFrameReading?) {
+        if (frame == null) {
+            if (failure == null) {
+                failure = "Yazı okunamadı. Kamerayı yeniden açmayı deneyin."
+                session.reset(mode)
             }
+            return
         }
+        failure = null
+        readingRegion = frame.region
+        overlay.region = readingRegion.takeIf { mode == CameraMode.SUBTITLES }
+        if (refocus) {
+            refocus = false
+            focusReadingArea(showFeedback = false)
+        }
+        session.read(frame.text)
+    }
+
+    private fun setCameraOrientation(value: Int) {
+        if (requestedOrientation != value) requestedOrientation = value
+    }
+
+    private fun changeOrientation(value: Int) {
+        preferences.edit().putInt("orientation", value).apply()
+        setCameraOrientation(value)
+    }
+
+    private fun focusReadingArea(showFeedback: Boolean) {
+        val camera = controller ?: return
+        val info = camera.cameraInfo ?: return
+        val control = camera.cameraControl ?: return
+        if (showFeedback) refocus = false
+        val x = (readingRegion.centerX * preview.width).toFloat()
+        val y = (readingRegion.centerY * preview.height).toFloat()
+        val factory = preview.meteringPointFactory
+        val focusPoint = factory.createPoint(x, y, .17f)
+        val exposurePoint = factory.createPoint(x, y, .26f)
+        val focus = FocusMeteringAction.Builder(focusPoint, FocusMeteringAction.FLAG_AF)
+            .addPoint(exposurePoint, FocusMeteringAction.FLAG_AE)
+            .setAutoCancelDuration(4, TimeUnit.SECONDS).build()
+        if (!info.isFocusMeteringSupported(focus)) {
+            if (showFeedback) announceFocus("Bu kamerada bölgeye odaklama desteklenmiyor.")
+            return
+        }
+        val id = ++focusRequest
+        if (showFeedback) announceFocus("Odaklanıyor…", CameraFocusMark(x, y, Miami.lavender), 4500)
+        val action = control.startFocusAndMetering(focus)
+        action.addListener({
+            if (controller !== camera || id != focusRequest || !showFeedback) return@addListener
+            val locked = runCatching { action.get().isFocusSuccessful }.getOrDefault(false)
+            val mark = CameraFocusMark(x, y, if (locked) Miami.aqua else Miami.coral)
+            announceFocus(if (locked) "Odaklandı" else "Netlenmedi. Kamera noktasını değiştir.", mark)
+        }, mainExecutor)
+    }
+
+    private fun onTapFocusState(state: Int) {
+        when (state) {
+            CameraController.TAP_TO_FOCUS_STARTED -> {
+                focusRequest++
+                refocus = false
+                announceFocus("Odaklanıyor…", ms = 4500)
+            }
+            CameraController.TAP_TO_FOCUS_FOCUSED -> announceFocus("Odaklandı")
+            CameraController.TAP_TO_FOCUS_NOT_FOCUSED, CameraController.TAP_TO_FOCUS_FAILED ->
+                announceFocus("Netlenmedi. Altyazıya veya ekran kenarına dokun.")
+        }
+    }
+
+    private fun announceFocus(message: String, mark: CameraFocusMark? = null, ms: Long = 2400) {
+        val id = ++focusNotice
+        focusStatus = message
+        overlay.focus = mark
+        showOutput()
+        preview.postDelayed({
+            if (focusNotice == id) {
+                focusStatus = null
+                overlay.focus = null
+                showOutput()
+            }
+        }, ms)
+    }
+
+    private fun applyExposure() {
+        val camera = controller ?: return
+        val exposure = camera.cameraInfo?.exposureState ?: return
+        val step = exposure.exposureCompensationStep.toFloat()
+        if (!exposure.isExposureCompensationSupported || step <= 0f) return
+        val ev = EXPOSURE_VALUES[exposureChoice()]
+        val range = exposure.exposureCompensationRange
+        val index = (ev / step).roundToInt().coerceIn(range.lower, range.upper)
+        if (exposure.exposureCompensationIndex != index) camera.cameraControl?.setExposureCompensationIndex(index)
+    }
+
+    private fun exposureChoice() = preferences.getInt("exposure", 1).coerceIn(EXPOSURE_VALUES.indices)
+
+    private fun showExposureOptions() {
+        AlertDialog.Builder(this).setTitle("Kamera parlaklığı").setSingleChoiceItems(
+            arrayOf("Daha koyu", "Ekran için", "Normal"), exposureChoice(),
+        ) { dialog, choice ->
+            preferences.edit().putInt("exposure", choice).apply()
+            applyExposure()
+            dialog.dismiss()
+        }.setNegativeButton("Kapat", null).show()
     }
 
     private fun hasCameraPermission() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -277,6 +374,10 @@ class PortalCameraActivity : ComponentActivity() {
 
     private fun createScreen() {
         val header = titleBar("Canlı Kamera Çevirisi", Miami.aqua).apply {
+            addView(press(if (landscape) "Dikey" else "Yatay", Miami.lavender) {
+                changeOrientation(if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+            }, LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(6) })
             addView(ImageButton(this@PortalCameraActivity).apply {
                 contentDescription = "Kamera ayarları"
                 setImageResource(R.drawable.ic_more_vert)
@@ -289,10 +390,12 @@ class PortalCameraActivity : ComponentActivity() {
         val modes = actionRow(modeButtons.getValue(CameraMode.SUBTITLES), modeButtons.getValue(CameraMode.SCREEN))
         preview = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            isClickable = true
+            contentDescription = "Odaklamak için kamera görüntüsüne dokun"
         }
         overlay = CameraOverlay(this, ::saveRegion).apply {
-            region = this@PortalCameraActivity.region.takeIf { mode == CameraMode.SUBTITLES }
+            region = readingRegion.takeIf { mode == CameraMode.SUBTITLES }
         }
         guide = copy("", 15, Palette.white, true).apply {
             gravity = Gravity.CENTER
@@ -311,21 +414,29 @@ class PortalCameraActivity : ComponentActivity() {
         }
         cameraButton = press("Kamerayı aç", Miami.aqua, ::toggleCamera)
         regionButton = press("Alan seç", action = { setEditing(!editing) })
+        focusButton = press("Odakla", Miami.lavender) { focusReadingArea(showFeedback = true) }
+        val brightness = press("Parlaklık") { showExposureOptions() }
         val controls = actionRow(cameraButton, regionButton)
+        val cameraControls = actionRow(focusButton, brightness)
         val panel = createCaptionPanel()
         val body = if (landscape) row().apply {
             gravity = Gravity.TOP
             addView(viewer, LinearLayout.LayoutParams(0, -1, 1f))
-            addView(stack().apply {
-                setPadding(dp(10), 0, 0, 0)
-                addView(modes)
-                addBelow(controls, 5)
-                addBelow(panel, 7)
-            }, LinearLayout.LayoutParams(dp(285), -1))
+            addView(ScrollView(this@PortalCameraActivity).apply {
+                setPadding(dp(8), 0, 0, 0)
+                isVerticalScrollBarEnabled = false
+                addView(stack().apply {
+                    addView(modes)
+                    addBelow(controls, 5)
+                    addBelow(cameraControls, 5)
+                    addBelow(panel, 7)
+                })
+            }, LinearLayout.LayoutParams(dp(260), -1))
         } else stack().apply {
             addView(modes)
             addView(viewer, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
             addBelow(controls, 8)
+            addBelow(cameraControls, 5)
             addBelow(panel, 8)
         }
         pageRoot(stack().apply {
@@ -333,10 +444,16 @@ class PortalCameraActivity : ComponentActivity() {
             body.setPadding(dp(12), 0, dp(12), dp(10))
             addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         }, Miami.aqua, Miami.night)
+        preview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateFrameRequest() }
         preview.previewStreamState.observe(this) { state ->
             val active = state == PreviewView.StreamState.STREAMING && controller != null
-            if (streaming && !active) session.reset(mode)
+            val wasStreaming = streaming
             streaming = active
+            updateFrameRequest()
+            if (active && !wasStreaming) {
+                refocus = true
+                applyExposure()
+            } else if (wasStreaming && !active) session.reset(mode)
             showOutput()
         }
         paintModes()
@@ -345,20 +462,23 @@ class PortalCameraActivity : ComponentActivity() {
     private fun createCaptionPanel() = stack().apply {
         setPadding(dp(12), dp(9), dp(12), dp(10))
         background = filled(Miami.surface, 16, Miami.edge)
-        status = copy("", 12, Miami.aqua, true).apply { maxLines = 2 }
+        status = copy("", 12, Miami.aqua, true).apply {
+            maxLines = 2
+            if (!landscape) minLines = 2
+        }
         packButton = press("Paketi ekle") { startActivity(Intent(this@PortalCameraActivity, GamePacksActivity::class.java)) }
         addView(row().apply {
             addView(status, LinearLayout.LayoutParams(0, -2, 1f))
             addView(packButton, LinearLayout.LayoutParams(-2, dp(44)).apply { marginStart = dp(6) })
         })
         caption = copy("", if (landscape) 18 else 21, Palette.white, true).apply {
-            maxLines = if (landscape) 4 else 3
+            if (landscape) maxLines = 4 else setLines(3)
             ellipsize = TextUtils.TruncateAt.END
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setOnClickListener { showFullTranslation() }
         }
         original = copy("", 13).apply {
-            maxLines = 2
+            if (landscape) maxLines = 2 else setLines(2)
             ellipsize = TextUtils.TruncateAt.END
         }
         addBelow(caption, 4)
@@ -367,7 +487,7 @@ class PortalCameraActivity : ComponentActivity() {
 
     private fun showOutput() {
         val first = output.showing.firstOrNull()
-        val nextStatus = failure ?: when {
+        val nextStatus = failure ?: focusStatus ?: when {
             editing -> "Okuma alanı seçiliyor"
             controller != null && !streaming -> "Kamera açılıyor…"
             !streaming -> "Kamera duraklatıldı"
@@ -380,19 +500,24 @@ class PortalCameraActivity : ComponentActivity() {
         }
         status.update(nextStatus)
         caption.update(first?.turkish.orEmpty())
-        caption.visibility = if (first == null) View.GONE else View.VISIBLE
+        caption.visibility = if (first != null) View.VISIBLE else if (landscape) View.GONE else View.INVISIBLE
         original.update(if (showEnglish) first?.text?.source.orEmpty() else "")
-        original.visibility = if (showEnglish && first != null) View.VISIBLE else View.GONE
+        original.visibility = when {
+            showEnglish && first != null -> View.VISIBLE
+            showEnglish && !landscape -> View.INVISIBLE
+            else -> View.GONE
+        }
         overlay.translations = if (mode == CameraMode.SCREEN) output.showing else emptyList()
         val guidance = when {
             editing -> "Okumak istediğin alanı sürükleyerek çiz."
-            controller == null -> "GTA 6’da İngilizce altyazıları aç. Telefonun arka kamerasını Portal ekranına tut."
+            controller == null -> "GTA 6’da İngilizce altyazıları aç. Portal ekranını daha geniş görmek için Yatay’a dokun."
             else -> ""
         }
         guide.update(guidance)
         guide.visibility = if (guidance.isEmpty()) View.GONE else View.VISIBLE
         cameraButton.update(if (controller != null) "Duraklat" else "Kamerayı aç")
         regionButton.isEnabled = streaming
+        focusButton.isEnabled = streaming && !editing
         regionButton.update(if (editing) "Bitir" else "Alan seç")
         packButton.visibility = if (packReady) View.GONE else View.VISIBLE
     }
@@ -410,6 +535,8 @@ class PortalCameraActivity : ComponentActivity() {
         mode = next
         preferences.edit().putString("mode", mode.name).apply()
         region = savedRegion()
+        readingRegion = region ?: mode.defaultRegion
+        refocus = streaming
         setEditing(false)
         paintModes()
     }
@@ -419,21 +546,24 @@ class PortalCameraActivity : ComponentActivity() {
     private fun setEditing(value: Boolean) {
         editing = value
         overlay.editing = value
-        overlay.region = region.takeIf { value || mode == CameraMode.SUBTITLES }
+        overlay.region = readingRegion.takeIf { value || mode == CameraMode.SUBTITLES }
+        updateFrameRequest()
         session.reset(mode)
     }
 
     private fun saveRegion(next: TextBox) {
         region = next
+        readingRegion = next
+        refocus = true
         preferences.edit().putString(regionKey(), listOf(next.left, next.top, next.right, next.bottom).joinToString(",")).apply()
         setEditing(false)
     }
 
-    private fun savedRegion(): TextBox {
+    private fun savedRegion(): TextBox? {
         val bounds = preferences.getString(regionKey(), null)?.split(',')?.mapNotNull(String::toDoubleOrNull)
         return if (bounds?.size == 4 && bounds.all(Double::isFinite)) {
-            cameraRegion(bounds[0], bounds[1], bounds[2], bounds[3]) ?: mode.defaultRegion
-        } else mode.defaultRegion
+            cameraRegion(bounds[0], bounds[1], bounds[2], bounds[3])
+        } else null
     }
 
     private fun regionKey() = "${mode.name}.${if (landscape) "landscape" else "portrait"}"
@@ -444,6 +574,7 @@ class PortalCameraActivity : ComponentActivity() {
             menu.add(0, 2, 0, "Okuma alanını sıfırla")
             menu.add(0, 3, 0, "GTA 6 altyazı paketi")
             menu.add(0, 4, 0, "Kullanım")
+            menu.add(0, 5, 0, "Otomatik döndür")
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> {
@@ -453,15 +584,18 @@ class PortalCameraActivity : ComponentActivity() {
                     }
                     2 -> {
                         preferences.edit().remove(regionKey()).apply()
-                        region = mode.defaultRegion
+                        region = null
+                        readingRegion = mode.defaultRegion
+                        refocus = streaming
                         setEditing(false)
                     }
                     3 -> startActivity(Intent(this@PortalCameraActivity, GamePacksActivity::class.java))
                     4 -> AlertDialog.Builder(this@PortalCameraActivity).setTitle("Portal ekranını okut")
-                        .setMessage("GTA 6’da İngilizce altyazıları aç. Telefonu Portal’a paralel ve mümkünse yatay tut. " +
-                            "Odaklamak için ekrana dokun, yakınlaştırmak için iki parmağını aç. " +
-                            "Alan seç ile kesikli çerçeveyi altyazının üstüne taşı. Görev ve menü yazıları için Ekran metni modunu aç.")
+                        .setMessage("Yatay’a dokun ve telefonu Portal’a paralel tut. Alan seç ile altyazının etrafına çerçeve çiz. " +
+                            "Odakla düğmesine veya görüntüdeki altyazıya dokun. Yazı parlaklıktan dağılıyorsa Parlaklık menüsünden Daha koyu’yu seç. " +
+                            "Yakınlaştırmak için iki parmağını aç.")
                         .setPositiveButton("Tamam", null).show()
+                    5 -> changeOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
                     else -> return@setOnMenuItemClickListener false
                 }
                 true
@@ -474,5 +608,5 @@ class PortalCameraActivity : ComponentActivity() {
         if (text != value) text = value
     }
 
-    private companion object { const val SCAN_INTERVAL_MS = 160L }
+    private companion object { val EXPOSURE_VALUES = floatArrayOf(-1.3f, -.7f, 0f) }
 }

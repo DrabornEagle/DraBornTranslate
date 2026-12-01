@@ -19,6 +19,8 @@ import com.draborneagle.draborntranslate.dp
 import com.gametranslator.gametranslator_mobile.core.TextBox
 import kotlin.math.roundToInt
 
+internal data class CameraFocusMark(val x: Float, val y: Float, val color: Int)
+
 internal class CameraOverlay(context: Context, private val selected: (TextBox) -> Unit) : View(context) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Miami.aqua
@@ -27,6 +29,10 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
         pathEffect = DashPathEffect(floatArrayOf(context.dp(8).toFloat(), context.dp(4).toFloat()), 0f)
     }
     private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xED0B1020.toInt() }
+    private val focusStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(2).toFloat()
+    }
     private val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -34,6 +40,7 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
 
     var region: TextBox? = null
         set(value) {
+            if (field == value) return
             field = value
             invalidate()
         }
@@ -44,6 +51,12 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
             invalidate()
         }
     var translations = emptyList<CameraTranslation>()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+    var focus: CameraFocusMark? = null
         set(value) {
             if (field == value) return
             field = value
@@ -69,7 +82,13 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
             }
             canvas.drawRoundRect(rect, radius, radius, line)
         }
-        if (!editing) translations.asReversed().forEach { drawTranslation(canvas, it) }
+        if (!editing) {
+            translations.asReversed().forEach { drawTranslation(canvas, it) }
+            focus?.let { target ->
+                focusStroke.color = target.color
+                canvas.drawCircle(target.x, target.y, context.dp(22).toFloat(), focusStroke)
+            }
+        }
     }
 
     private fun drawTranslation(canvas: Canvas, translation: CameraTranslation) {

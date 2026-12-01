@@ -25,8 +25,9 @@ internal fun cameraTextKey(text: String): String {
 
 internal fun cameraText(lines: List<CameraLine>, region: TextBox, mode: CameraMode): List<CameraText> {
     val accepted = lines.asSequence().filter { line ->
+        val confidenceFloor = if (mode == CameraMode.SUBTITLES && line.text.count(Char::isLetter) >= 12) .32f else .46f
         line.box.centerX in region.left..region.right && line.box.centerY in region.top..region.bottom &&
-            line.box.height in .008..0.18 && (line.confidence <= 0f || line.confidence >= .46f)
+            line.box.height in .004..0.18 && (line.confidence <= 0f || line.confidence >= confidenceFloor)
     }.map { it.copy(text = OcrNoise.clean(it.text).take(220)) }
         .filter { it.text.count(Char::isLetter) >= 2 && !OcrNoise.looksGarbled(it.text) }.toList()
     return when (mode) {
@@ -71,6 +72,17 @@ internal val TextBox.width get() = right - left
 internal val TextBox.height get() = bottom - top
 internal val TextBox.centerX get() = (left + right) / 2
 internal val TextBox.centerY get() = (top + bottom) / 2
+
+internal fun cameraReadingRegion(viewport: TextBox, mode: CameraMode, saved: TextBox?): TextBox {
+    if (saved != null) {
+        val clipped = TextBox(maxOf(saved.left, viewport.left), maxOf(saved.top, viewport.top),
+            minOf(saved.right, viewport.right), minOf(saved.bottom, viewport.bottom))
+        if (clipped.width >= viewport.width * .12 && clipped.height >= viewport.height * .06) return clipped
+    }
+    val band = mode.defaultRegion
+    return TextBox(viewport.left + band.left * viewport.width, viewport.top + band.top * viewport.height,
+        viewport.left + band.right * viewport.width, viewport.top + band.bottom * viewport.height)
+}
 
 internal fun cameraRegion(startX: Double, startY: Double, endX: Double, endY: Double): TextBox? {
     val region = TextBox(minOf(startX, endX).coerceIn(0.0, 1.0), minOf(startY, endY).coerceIn(0.0, 1.0),
