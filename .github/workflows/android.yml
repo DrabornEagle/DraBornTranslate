@@ -93,7 +93,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-36 build-tools;35.0.0 build-tools;36.0.0 ndk;28.2.13676358'
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0 build-tools;36.0.0'
+      - name: Install the emulator NDK
+        run: |
+          for attempt in 1 2 3; do
+            if sdkmanager 'ndk;28.2.13676358'; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep 8; fi
+          done
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: DraBornTranslate-console-aar

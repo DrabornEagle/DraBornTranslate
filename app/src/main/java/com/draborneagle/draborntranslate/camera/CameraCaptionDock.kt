@@ -2,7 +2,7 @@
 package com.draborneagle.draborntranslate.camera
 
 import android.content.Context
-import android.text.Layout
+import android.graphics.text.LineBreaker
 import android.text.TextUtils
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -32,12 +32,12 @@ internal class CameraCaptionDock(
     private val expand = context.press("Tam metin", Miami.lavender, openTranslation)
     private val pack = context.press("Paketi ekle", action = installPack)
     private val caption = context.copy("", if (landscape) 17 else 19, Palette.white, true).apply {
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
         setLineSpacing(context.dp(2).toFloat(), 1f)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         setOnClickListener { openTranslation() }
     }
-    private val original = context.copy("", 13).apply { breakStrategy = Layout.BREAK_STRATEGY_SIMPLE }
+    private val original = context.copy("", 13).apply { breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE }
     private val reading = ScrollView(context).apply {
         contentDescription = "Türkçe altyazı okuma alanı"
         isVerticalScrollBarEnabled = true
