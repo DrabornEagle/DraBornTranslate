@@ -14,7 +14,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.text.TextUtils
 import android.util.Log
 import android.util.Size
 import android.view.Gravity
@@ -82,15 +81,12 @@ class PortalCameraActivity : ComponentActivity() {
     private lateinit var mode: CameraMode
     private var region: TextBox? = null
     private lateinit var readingRegion: TextBox
-    private lateinit var status: TextView
-    private lateinit var caption: TextView
-    private lateinit var original: TextView
+    private lateinit var captionDock: CameraCaptionDock
     private lateinit var guide: TextView
     private lateinit var cameraButton: Button
     private lateinit var regionButton: Button
     private lateinit var focusButton: Button
     private lateinit var modeButtons: Map<CameraMode, Button>
-    private lateinit var packButton: Button
     private var controller: LifecycleCameraController? = null
     private var frameAnalyzer: CameraFrameAnalyzer? = null
     private var wanted = false
@@ -101,7 +97,10 @@ class PortalCameraActivity : ComponentActivity() {
     private var failure: String? = null
     private var packReady = false
     private var output = CameraOutput()
+    private var lastSubtitle: CameraCaption? = null
     private var refocus = false
+    private var softFrames = 0
+    private var lastFocusAt = 0L
     private var focusStatus: String? = null
     private var focusRequest = 0L
     private var focusNotice = 0L
@@ -120,6 +119,11 @@ class PortalCameraActivity : ComponentActivity() {
         region = savedRegion()
         readingRegion = region ?: mode.defaultRegion
         showEnglish = preferences.getBoolean("showEnglish", false)
+        if (mode == CameraMode.SUBTITLES) {
+            savedInstanceState?.getString("lastSubtitle")?.let {
+                lastSubtitle = CameraCaption(it, savedInstanceState?.getString("lastOriginal").orEmpty())
+            }
+        }
         wanted = savedInstanceState?.getBoolean("cameraWanted") ?: hasCameraPermission()
         createScreen()
         session.reset(mode)
@@ -127,6 +131,10 @@ class PortalCameraActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("cameraWanted", wanted)
+        lastSubtitle?.let {
+            outState.putString("lastSubtitle", it.turkish)
+            outState.putString("lastOriginal", it.english)
+        }
         super.onSaveInstanceState(outState)
     }
 
@@ -223,6 +231,8 @@ class PortalCameraActivity : ComponentActivity() {
         frameAnalyzer?.request = null
         frameAnalyzer = null
         refocus = false
+        lastFocusAt = 0L
+        softFrames = 0
         focusRequest++
         focusNotice++
         focusStatus = null
@@ -258,7 +268,13 @@ class PortalCameraActivity : ComponentActivity() {
         overlay.region = readingRegion.takeIf { mode == CameraMode.SUBTITLES }
         if (refocus) {
             refocus = false
-            focusReadingArea(showFeedback = false)
+            if (focusReadingArea(showFeedback = false)) return
+        }
+        softFrames = if (frame.softEdges && frame.text.isEmpty()) minOf(softFrames + 1, 3) else 0
+        if (softFrames >= 3 && SystemClock.elapsedRealtime() - lastFocusAt >= 3500L) {
+            // Retry on a slightly wider point just above the text, on the same display plane.
+            focusReadingArea(showFeedback = false, retry = true)
+            softFrames = 0
         }
         session.read(frame.text)
     }
@@ -272,32 +288,39 @@ class PortalCameraActivity : ComponentActivity() {
         setCameraOrientation(value)
     }
 
-    private fun focusReadingArea(showFeedback: Boolean) {
-        val camera = controller ?: return
-        val info = camera.cameraInfo ?: return
-        val control = camera.cameraControl ?: return
+    private fun focusReadingArea(showFeedback: Boolean, retry: Boolean = false): Boolean {
+        val camera = controller ?: return false
+        val info = camera.cameraInfo ?: return false
+        val control = camera.cameraControl ?: return false
         if (showFeedback) refocus = false
         val x = (readingRegion.centerX * preview.width).toFloat()
-        val y = (readingRegion.centerY * preview.height).toFloat()
+        val center = (readingRegion.centerY * preview.height).toFloat()
+        val y = if (retry) center - (readingRegion.height * preview.height * .25).toFloat() else center
         val factory = preview.meteringPointFactory
-        val focusPoint = factory.createPoint(x, y, .17f)
-        val exposurePoint = factory.createPoint(x, y, .26f)
+        val focusPoint = factory.createPoint(x, y, if (retry) .29f else .21f)
+        val exposurePoint = factory.createPoint(x, center, .26f)
         val focus = FocusMeteringAction.Builder(focusPoint, FocusMeteringAction.FLAG_AF)
             .addPoint(exposurePoint, FocusMeteringAction.FLAG_AE)
-            .setAutoCancelDuration(4, TimeUnit.SECONDS).build()
+            .setAutoCancelDuration(2600, TimeUnit.MILLISECONDS).build()
+        lastFocusAt = SystemClock.elapsedRealtime()
         if (!info.isFocusMeteringSupported(focus)) {
             if (showFeedback) announceFocus("Bu kamerada bölgeye odaklama desteklenmiyor.")
-            return
+            return false
         }
         val id = ++focusRequest
+        frameAnalyzer?.ocrAfter = lastFocusAt + 680L
         if (showFeedback) announceFocus("Odaklanıyor…", CameraFocusMark(x, y, Miami.lavender), 4500)
         val action = control.startFocusAndMetering(focus)
         action.addListener({
-            if (controller !== camera || id != focusRequest || !showFeedback) return@addListener
+            if (controller !== camera || id != focusRequest) return@addListener
             val locked = runCatching { action.get().isFocusSuccessful }.getOrDefault(false)
-            val mark = CameraFocusMark(x, y, if (locked) Miami.aqua else Miami.coral)
-            announceFocus(if (locked) "Odaklandı" else "Netlenmedi. Kamera noktasını değiştir.", mark)
+            if (locked) frameAnalyzer?.ocrAfter = maxOf(lastFocusAt + 230L, SystemClock.elapsedRealtime() + 90L)
+            if (showFeedback) {
+                val mark = CameraFocusMark(x, y, if (locked) Miami.aqua else Miami.coral)
+                announceFocus(if (locked) "Odaklandı" else "Netlenmedi. Portal ekranına dokun.", mark)
+            }
         }, mainExecutor)
+        return true
     }
 
     private fun onTapFocusState(state: Int) {
@@ -305,9 +328,14 @@ class PortalCameraActivity : ComponentActivity() {
             CameraController.TAP_TO_FOCUS_STARTED -> {
                 focusRequest++
                 refocus = false
+                lastFocusAt = SystemClock.elapsedRealtime()
+                frameAnalyzer?.ocrAfter = lastFocusAt + 680L
                 announceFocus("Odaklanıyor…", ms = 4500)
             }
-            CameraController.TAP_TO_FOCUS_FOCUSED -> announceFocus("Odaklandı")
+            CameraController.TAP_TO_FOCUS_FOCUSED -> {
+                frameAnalyzer?.ocrAfter = maxOf(lastFocusAt + 230L, SystemClock.elapsedRealtime() + 90L)
+                announceFocus("Odaklandı")
+            }
             CameraController.TAP_TO_FOCUS_NOT_FOCUSED, CameraController.TAP_TO_FOCUS_FAILED ->
                 announceFocus("Netlenmedi. Altyazıya veya ekran kenarına dokun.")
         }
@@ -418,26 +446,40 @@ class PortalCameraActivity : ComponentActivity() {
         val brightness = press("Parlaklık") { showExposureOptions() }
         val controls = actionRow(cameraButton, regionButton)
         val cameraControls = actionRow(focusButton, brightness)
-        val panel = createCaptionPanel()
-        val body = if (landscape) row().apply {
-            gravity = Gravity.TOP
-            addView(viewer, LinearLayout.LayoutParams(0, -1, 1f))
-            addView(ScrollView(this@PortalCameraActivity).apply {
-                setPadding(dp(8), 0, 0, 0)
-                isVerticalScrollBarEnabled = false
-                addView(stack().apply {
-                    addView(modes)
-                    addBelow(controls, 5)
-                    addBelow(cameraControls, 5)
-                    addBelow(panel, 7)
-                })
-            }, LinearLayout.LayoutParams(dp(260), -1))
-        } else stack().apply {
-            addView(modes)
-            addView(viewer, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
-            addBelow(controls, 8)
-            addBelow(cameraControls, 5)
-            addBelow(panel, 8)
+        captionDock = CameraCaptionDock(this, landscape, ::showFullTranslation) {
+            startActivity(Intent(this, GamePacksActivity::class.java))
+        }
+        val body = stack().apply {
+            if (landscape) {
+                val buttons = listOf(modes, controls, cameraControls)
+                buttons.forEach { strip ->
+                    for (index in 0 until strip.childCount) {
+                        val button = strip.getChildAt(index)
+                        button.layoutParams.height = dp(44)
+                        button.setPadding(dp(4), 0, dp(4), 0)
+                    }
+                }
+                val toolsWidth = (resources.configuration.screenWidthDp * .30f).roundToInt().coerceIn(198, 250)
+                addView(row().apply {
+                    gravity = Gravity.TOP
+                    addView(viewer, LinearLayout.LayoutParams(0, -1, 1f))
+                    addView(ScrollView(this@PortalCameraActivity).apply {
+                        isVerticalScrollBarEnabled = false
+                        addView(stack().apply {
+                            addView(modes)
+                            addBelow(controls, 5)
+                            addBelow(cameraControls, 5)
+                        })
+                    }, LinearLayout.LayoutParams(dp(toolsWidth), -1).apply { marginStart = dp(8) })
+                }, LinearLayout.LayoutParams(-1, 0, 1f))
+            } else {
+                addView(modes)
+                addView(viewer, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+                addBelow(controls, 8)
+                addBelow(cameraControls, 5)
+            }
+            val dockHeight = cameraCaptionDockHeight(resources.configuration.screenHeightDp, landscape)
+            addView(captionDock, LinearLayout.LayoutParams(-1, dp(dockHeight)).apply { topMargin = dp(8) })
         }
         pageRoot(stack().apply {
             addView(header)
@@ -459,38 +501,17 @@ class PortalCameraActivity : ComponentActivity() {
         paintModes()
     }
 
-    private fun createCaptionPanel() = stack().apply {
-        setPadding(dp(12), dp(9), dp(12), dp(10))
-        background = filled(Miami.surface, 16, Miami.edge)
-        status = copy("", 12, Miami.aqua, true).apply {
-            maxLines = 2
-            if (!landscape) minLines = 2
-        }
-        packButton = press("Paketi ekle") { startActivity(Intent(this@PortalCameraActivity, GamePacksActivity::class.java)) }
-        addView(row().apply {
-            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(packButton, LinearLayout.LayoutParams(-2, dp(44)).apply { marginStart = dp(6) })
-        })
-        caption = copy("", if (landscape) 18 else 21, Palette.white, true).apply {
-            if (landscape) maxLines = 4 else setLines(3)
-            ellipsize = TextUtils.TruncateAt.END
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setOnClickListener { showFullTranslation() }
-        }
-        original = copy("", 13).apply {
-            if (landscape) maxLines = 2 else setLines(2)
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        addBelow(caption, 4)
-        addBelow(original, 4)
-    }
-
     private fun showOutput() {
         val first = output.showing.firstOrNull()
+        val current = first?.let { CameraCaption(it.turkish, it.text.source) }
+        if (mode == CameraMode.SUBTITLES && current != null) lastSubtitle = current
+        val shown = current ?: lastSubtitle
         val nextStatus = failure ?: focusStatus ?: when {
             editing -> "Okuma alanı seçiliyor"
             controller != null && !streaming -> "Kamera açılıyor…"
+            current == null && shown != null -> "Son altyazı"
             !streaming -> "Kamera duraklatıldı"
+            softFrames >= 2 -> "Görüntü netleşiyor…"
             first?.fromPack == true -> "GTA 6 Türkçe altyazı paketi"
             first != null -> "Cihazda Türkçe çeviri"
             output.waiting -> "Çevriliyor…"
@@ -498,15 +519,7 @@ class PortalCameraActivity : ComponentActivity() {
             mode == CameraMode.SUBTITLES -> "Altyazı aranıyor"
             else -> "Oyun metni aranıyor"
         }
-        status.update(nextStatus)
-        caption.update(first?.turkish.orEmpty())
-        caption.visibility = if (first != null) View.VISIBLE else if (landscape) View.GONE else View.INVISIBLE
-        original.update(if (showEnglish) first?.text?.source.orEmpty() else "")
-        original.visibility = when {
-            showEnglish && first != null -> View.VISIBLE
-            showEnglish && !landscape -> View.INVISIBLE
-            else -> View.GONE
-        }
+        captionDock.render(nextStatus, shown, showEnglish, packReady)
         overlay.translations = if (mode == CameraMode.SCREEN) output.showing else emptyList()
         val guidance = when {
             editing -> "Okumak istediğin alanı sürükleyerek çiz."
@@ -519,13 +532,13 @@ class PortalCameraActivity : ComponentActivity() {
         regionButton.isEnabled = streaming
         focusButton.isEnabled = streaming && !editing
         regionButton.update(if (editing) "Bitir" else "Alan seç")
-        packButton.visibility = if (packReady) View.GONE else View.VISIBLE
     }
 
     private fun showFullTranslation() {
-        if (output.showing.isEmpty()) return
-        val text = output.showing.joinToString("\n\n") {
-            if (showEnglish) "${it.turkish}\n${it.text.source}" else it.turkish
+        val lines = output.showing.map { CameraCaption(it.turkish, it.text.source) }.ifEmpty { listOfNotNull(lastSubtitle) }
+        if (lines.isEmpty()) return
+        val text = lines.joinToString("\n\n") {
+            if (showEnglish) "${it.turkish}\n${it.english}" else it.turkish
         }
         AlertDialog.Builder(this).setTitle(mode.label).setMessage(text).setPositiveButton("Kapat", null).show()
     }
@@ -533,6 +546,8 @@ class PortalCameraActivity : ComponentActivity() {
     private fun switchMode(next: CameraMode) {
         if (mode == next) return
         mode = next
+        lastSubtitle = null
+        softFrames = 0
         preferences.edit().putString("mode", mode.name).apply()
         region = savedRegion()
         readingRegion = region ?: mode.defaultRegion

@@ -23,7 +23,7 @@ internal fun cameraTextKey(text: String): String {
     return TextMatch.normalize(text) + if (ending == '?' || ending == '!') ending else ""
 }
 
-internal fun cameraText(lines: List<CameraLine>, region: TextBox, mode: CameraMode): List<CameraText> {
+internal fun cameraText(lines: List<CameraLine>, region: TextBox, mode: CameraMode, softEdges: Boolean = false): List<CameraText> {
     val accepted = lines.asSequence().filter { line ->
         val confidenceFloor = if (mode == CameraMode.SUBTITLES && line.text.count(Char::isLetter) >= 12) .32f else .46f
         line.box.centerX in region.left..region.right && line.box.centerY in region.top..region.bottom &&
@@ -31,15 +31,16 @@ internal fun cameraText(lines: List<CameraLine>, region: TextBox, mode: CameraMo
     }.map { it.copy(text = OcrNoise.clean(it.text).take(220)) }
         .filter { it.text.count(Char::isLetter) >= 2 && !OcrNoise.looksGarbled(it.text) }.toList()
     return when (mode) {
-        CameraMode.SUBTITLES -> listOfNotNull(subtitle(accepted, region))
+        CameraMode.SUBTITLES -> listOfNotNull(subtitle(accepted, region, softEdges))
         CameraMode.SCREEN -> accepted.groupBy(CameraLine::block).values
+            .filter { block -> !softEdges || block.all { it.confidence >= .65f } }
             .map { block -> combine(block.sortedBy { it.box.top }.take(4)) }
             .sortedWith(compareBy({ it.box.top }, { it.box.left }))
             .distinctBy(CameraText::key).take(6)
     }
 }
 
-private fun subtitle(lines: List<CameraLine>, region: TextBox): CameraText? {
+private fun subtitle(lines: List<CameraLine>, region: TextBox, softEdges: Boolean): CameraText? {
     val candidates = lines.filter { line ->
         val text = line.text
         val control = UiPrompts.isCommand(text) || UiPrompts.translate(text) != null
@@ -59,7 +60,7 @@ private fun subtitle(lines: List<CameraLine>, region: TextBox): CameraText? {
             abs(line.box.centerX - anchor.box.centerX) <= region.width * (if (line.block == anchor.block) .24 else .14) &&
             (line.block == anchor.block || minOf(line.box.right, anchor.box.right) > maxOf(line.box.left, anchor.box.left)))
     }.sortedBy { abs(it.box.centerY - anchor.box.centerY) }.take(3).sortedBy { it.box.top }
-    return combine(group)
+    return if (!softEdges || group.all { it.confidence >= .65f }) combine(group) else null
 }
 
 private fun combine(lines: List<CameraLine>): CameraText = CameraText(

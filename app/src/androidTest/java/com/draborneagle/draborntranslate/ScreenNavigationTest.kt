@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.GridView
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.camera.view.PreviewView
 import androidx.test.core.app.ActivityScenario
@@ -33,6 +34,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.draborneagle.draborntranslate.camera.PortalCameraActivity
+import com.draborneagle.draborntranslate.camera.CameraCaption
+import com.draborneagle.draborntranslate.camera.CameraCaptionDock
+import com.draborneagle.draborntranslate.camera.cameraCaptionDockHeight
 import com.draborneagle.draborntranslate.camera.cameraPreviewRotation
 import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
 import com.draborneagle.draborntranslate.liveaudio.DialoguePunctuation
@@ -121,6 +125,15 @@ class ScreenNavigationTest {
                     val activity = resumed() as? PortalCameraActivity
                     activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE && hasText("Dikey")
                 }
+                waitFor {
+                    val decor = resumed()?.window?.decorView ?: return@waitFor false
+                    val viewer = decor.findChild { it is PreviewView } ?: return@waitFor false
+                    val dock = decor.findChild { it is CameraCaptionDock } ?: return@waitFor false
+                    val cameraRect = Rect()
+                    val dockRect = Rect()
+                    viewer.getGlobalVisibleRect(cameraRect) && dock.getGlobalVisibleRect(dockRect) &&
+                        dockRect.top >= cameraRect.bottom && dockRect.width() > viewer.width && dockRect.width() > decor.width * .80f
+                }
                 click("Ekran metni")
                 click("Dikey")
                 waitFor {
@@ -132,6 +145,26 @@ class ScreenNavigationTest {
         } finally {
             settings.edit().putInt("orientation", oldOrientation).commit()
         }
+    }
+
+    @Test
+    fun longCameraSubtitleCanScrollAndOpenInFull() {
+        var opened = false
+        val line = "Bu kez limanda buluşacağız. " + "Detayları orada anlatacağım. ".repeat(28) + "Orada görüşürüz."
+        onMain {
+            val dock = CameraCaptionDock(app, landscape = true, openTranslation = { opened = true }, installPack = {})
+            dock.render("Son altyazı", CameraCaption(line, ""), showEnglish = false, packReady = true)
+            dock.measure(View.MeasureSpec.makeMeasureSpec(app.dp(600), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(app.dp(cameraCaptionDockHeight(326, true)), View.MeasureSpec.EXACTLY))
+            dock.layout(0, 0, dock.measuredWidth, dock.measuredHeight)
+            val scroll = dock.findChild { it is ScrollView } as ScrollView
+            val text = dock.findChild { it is TextView && it.text == line } as TextView
+            assertTrue(scroll.canScrollVertically(1))
+            assertEquals(line, text.text.toString())
+            assertTrue((0 until text.lineCount).all { text.layout.getEllipsisCount(it) == 0 })
+            assertTrue(dock.findChild { it is TextView && it.text == "Tam metin" }!!.performClick())
+        }
+        assertTrue(opened)
     }
 
     @Test

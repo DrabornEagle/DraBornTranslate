@@ -3,10 +3,12 @@ package com.draborneagle.draborntranslate
 
 import com.draborneagle.draborntranslate.camera.CameraLine
 import com.draborneagle.draborntranslate.camera.CameraMode
+import com.draborneagle.draborntranslate.camera.CameraSpeakers
 import com.draborneagle.draborntranslate.camera.CameraOutput
 import com.draborneagle.draborntranslate.camera.CameraText
 import com.draborneagle.draborntranslate.camera.CameraTranslationSession
 import com.draborneagle.draborntranslate.camera.cameraReadingRegion
+import com.draborneagle.draborntranslate.camera.cameraHasSoftEdges
 import com.draborneagle.draborntranslate.camera.cameraRegion
 import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
 import com.draborneagle.draborntranslate.camera.cameraText
@@ -19,6 +21,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CameraTranslationTest {
+    @Test fun `soft focus requires edges and distinguishes blurry strokes`() {
+        val width = 192
+        val height = 72
+        val sharp = ByteArray(width * height) { if ((it % width) / 16 % 2 == 0) 45 else 205.toByte() }
+        val blur = ByteArray(sharp.size) { index ->
+            val x = index % width
+            val row = index - x
+            ((-6..6).sumOf { offset ->
+                sharp[row + (x + offset).coerceIn(0, width - 1)].toInt() and 255
+            } / 13).toByte()
+        }
+        assertFalse(cameraHasSoftEdges(ByteArray(sharp.size) { 96 }, width, height))
+        assertFalse(cameraHasSoftEdges(sharp, width, height))
+        assertTrue(cameraHasSoftEdges(blur, width, height))
+    }
+
+    @Test fun `soft focus does not publish half a subtitle`() {
+        val region = CameraMode.SUBTITLES.defaultRegion
+        val lines = listOf(
+            CameraLine("Meet me at the bridge.", TextBox(.26, .73, .74, .77), 0, .86f),
+            CameraLine("We have a lot to discuss.", TextBox(.24, .79, .76, .83), 0, .48f),
+        )
+        assertEquals("Meet me at the bridge. We have a lot to discuss.", cameraText(lines, region, CameraMode.SUBTITLES).single().source)
+        assertTrue(cameraText(lines, region, CameraMode.SUBTITLES, softEdges = true).isEmpty())
+    }
+
+    @Test fun `camera corrects only single unambiguous speaker glyphs`() {
+        val speakers = CameraSpeakers(listOf("Eddie Acosta", "Freddie", "Cal Hampton"))
+        assertEquals("Eddie: Meet me at the bridge.", speakers.repair("Edoie: Meet me at the bridge."))
+        assertEquals("Freddie: I'm here.", speakers.repair("Freddie: I'm here."))
+        assertEquals("Edwie: I'm here.", speakers.repair("Edwie: I'm here."))
+        assertEquals("Edoie and me.", speakers.repair("Edoie and me."))
+    }
+
     private val box = TextBox(.25, .78, .75, .82)
 
     @Test fun `subtitle area joins a wrapped line and ignores HUD noise`() {

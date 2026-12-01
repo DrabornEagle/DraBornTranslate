@@ -10,6 +10,7 @@ def missionAssets = layout.buildDirectory.dir('generated/gta-missions/assets')
 def missionPackDir = rootProject.file('packs/gta-6')
 def missionManifest = new groovy.json.JsonSlurper().parse(new File(missionPackDir, 'manifest.json'))
 def baselineResourceIds = providers.gradleProperty('baselineResourceIds').orNull
+def emulatorKeystore = providers.gradleProperty('emulatorKeystore').orNull
 def missionArchive = new File(missionPackDir, "gta-6-tr-${missionManifest.sha256.take(12)}.zip")
 def prepareMissionCatalog = tasks.register('prepareMissionCatalog', Sync) {
     from(missionArchive) { rename { "gta-6-reference-${missionManifest.version}.zip" } }
@@ -20,6 +21,10 @@ android {
     namespace 'com.draborneagle.draborntranslate'
     compileSdk 36
     ndkVersion '28.2.13676358'
+
+    if (emulatorKeystore != null) {
+        signingConfigs.debug.storeFile = file(emulatorKeystore)
+    }
 
     if (withPs5) {
         externalNativeBuild {

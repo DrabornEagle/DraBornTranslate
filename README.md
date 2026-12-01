@@ -12,7 +12,7 @@
 
 ## Portal için Canlı Kamera Çevirisi
 
-**Ana ekran → Canlı Kamera Çevirisi → Kamerayı aç** yolunu izle ve telefonun arka kamerasını Portal’a tut. GTA 6’da İngilizce altyazıları aç. **Altyazı** modu konuşmaları Türkçe gösterir. **Ekran metni** modu görev, menü ve telefon yazılarının Türkçesini kamera görüntüsüne yerleştirir. **Yatay** ile geniş ekrana geç. **Alan seç** ile okunacak bölgeyi çiz ve **Odakla** ile kamerayı bu bölgeye netle. Harfler parlaklıkta birbirine karışıyorsa **Parlaklık → Daha koyu** seçeneğini kullan. [Kamera kullanımı](releases/v0.7.23/README.md)
+**Ana ekran → Canlı Kamera Çevirisi → Kamerayı aç** yolunu izle ve telefonun arka kamerasını Portal’a tut. GTA 6’da İngilizce altyazıları aç. **Altyazı** modu konuşmaları Türkçe gösterir. **Ekran metni** modu görev, menü ve telefon yazılarının Türkçesini kamera görüntüsüne yerleştirir. **Yatay** görünümde altyazı ekranın altına yayılır. Uzun altyazıyı kaydır veya **Tam metin** ile aç. **Alan seç** ile okunacak bölgeyi çiz ve **Odakla** ile kamerayı bu bölgeye netle. Harfler parlaklıkta birbirine karışıyorsa **Parlaklık → Daha koyu** seçeneğini kullan. [Kamera kullanımı ve sürüm notları](releases/v0.7.24/README.md)
 
 ## Portal için Canlı Ses Çevirisi
 

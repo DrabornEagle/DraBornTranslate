@@ -2,7 +2,9 @@
 
 v0.7.24, yayımlanan v0.7.21 Android uygulamasını temel alır. **Görev Ara/Oku**, 204 görevli katalog, Türkçe ve İngilizce arama, görev türü ve bölüm filtreleri, görev simgeleri, sahne akışı ve Hızlı Oku ile açılır. Görev konuşmaları APK içindeki arşivden okunur. Canlı ses, PS App yakalamaları ve mevcut dil paketleri v0.7.21’den gelir.
 
-**Canlı Kamera Çevirisi** ana ekrandaki Görev Ara/Oku düğmesinden sonra yer alır. Yatay ve dikey görünüm, görüntüyü sığdırma, bölgeye odaklanma ve parlaklık ayarı v0.7.23’teki gibi çalışır.
+**Canlı Kamera Çevirisi** ana ekrandaki Görev Ara/Oku düğmesinden sonra yer alır. Yatay modda altyazılar ekranın altındaki tam genişlikte alana gelir. Uzun metin kaydırılabilir ve **Tam metin** ile açılabilir. Kamera metni yeniden ararken son Türkçe altyazı okunabilir kalır.
+
+**Odakla** ve görüntüye dokunarak odaklama, kameranın netlik aradığı ilk kareleri atlar. Yumuşak kenarlı karelerde daha güçlü OCR güveni aranır. Arka arkaya okunamayan bulanık karelerin ardından kamera, okuma alanını daha geniş bir noktadan yeniden netlemeyi dener. Konuşmacı adlarında yalnızca görev kataloğuyla tek biçimde eşleşen benzer harfler düzeltilir.
 
 ## İmzalanabilir APK derlemesi
 

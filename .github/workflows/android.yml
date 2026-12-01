@@ -104,12 +104,16 @@ jobs:
         run: python3 releases/v0.7.24/build_apk.py --android-tools "$ANDROID_HOME/build-tools/35.0.0" --work "$RUNNER_TEMP/portal-baseline" prepare
       - name: Assemble emulator test packages
         run: |
+          debug_key="$RUNNER_TEMP/portal-emulator.jks"
+          keytool -genkeypair -storetype JKS -keystore "$debug_key" -alias androiddebugkey -storepass android \
+            -keypass android -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 1 -noprompt
           ./gradlew --no-daemon -PskipPs5 -PtargetAbi=x86_64 -PtozModelDir="$RUNNER_TEMP/toz-model" \
-            -PbaselineResourceIds="$RUNNER_TEMP/portal-baseline/resource-ids.txt" :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+            -PbaselineResourceIds="$RUNNER_TEMP/portal-baseline/resource-ids.txt" -PemulatorKeystore="$debug_key" \
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           python3 releases/v0.7.24/build_apk.py --android-tools "$sdk" --work "$RUNNER_TEMP/portal-baseline" assemble \
             app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/portal-unsigned.apk" --emulator
-          "$sdk/apksigner" sign --ks ~/.android/debug.keystore --ks-key-alias androiddebugkey \
+          "$sdk/apksigner" sign --ks "$debug_key" --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/portal-emulator.apk" "$RUNNER_TEMP/portal-unsigned.apk"
       - name: Enable emulator acceleration
         run: |

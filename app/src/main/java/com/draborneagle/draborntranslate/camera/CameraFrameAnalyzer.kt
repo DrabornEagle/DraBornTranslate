@@ -19,7 +19,7 @@ import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 internal data class CameraFrameRequest(val width: Int, val height: Int, val mode: CameraMode, val savedRegion: TextBox?)
-internal data class CameraFrameReading(val region: TextBox, val text: List<CameraText>)
+internal data class CameraFrameReading(val region: TextBox, val text: List<CameraText>, val softEdges: Boolean)
 
 internal class CameraFrameAnalyzer(
     private val recognizer: TextRecognizer,
@@ -27,6 +27,7 @@ internal class CameraFrameAnalyzer(
     private val read: (CameraFrameReading?) -> Unit,
 ) : ImageAnalysis.Analyzer {
     @Volatile var request: CameraFrameRequest? = null
+    @Volatile var ocrAfter = 0L
     @Volatile private var sensorToView: Matrix? = null
     private var lastFrame = 0L
 
@@ -40,7 +41,7 @@ internal class CameraFrameAnalyzer(
         val target = request
         val transform = sensorToView
         val now = SystemClock.elapsedRealtime()
-        if (target == null || transform == null || now - lastFrame <
+        if (target == null || transform == null || now < ocrAfter || now - lastFrame <
             (if (target.mode == CameraMode.SUBTITLES) 175L else 280L)) {
             image.close()
             return
@@ -56,9 +57,12 @@ internal class CameraFrameAnalyzer(
             val submitted = frame
             recognizer.process(InputImage.fromBitmap(submitted.bitmap, 0)).addOnCompleteListener(main) { result ->
                 try {
-                    if (request !== target || sensorToView !== transform) return@addOnCompleteListener
+                    if (request !== target || sensorToView !== transform || now < ocrAfter) return@addOnCompleteListener
                     val lines = if (result.isSuccessful) result.result?.cameraLines(submitted.toView, target) else null
-                    read(lines?.let { CameraFrameReading(submitted.region, cameraText(it, submitted.region, target.mode)) })
+                    read(lines?.let {
+                        CameraFrameReading(submitted.region,
+                            cameraText(it, submitted.region, target.mode, submitted.softEdges), submitted.softEdges)
+                    })
                 } finally {
                     submitted.bitmap.recycle()
                     image.close()
@@ -73,7 +77,7 @@ internal class CameraFrameAnalyzer(
     }
 }
 
-private data class CameraBitmap(val bitmap: Bitmap, val toView: Matrix, val region: TextBox)
+private data class CameraBitmap(val bitmap: Bitmap, val toView: Matrix, val region: TextBox, val softEdges: Boolean)
 
 private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix): CameraBitmap? {
     val toView = Matrix()
@@ -97,6 +101,7 @@ private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix)
     val w = pixels.width()
     val h = pixels.height()
     val luma = copyLuma(pixels)
+    val softEdges = cameraHasSoftEdges(luma, w, h)
     val colors = if (target.mode == CameraMode.SUBTITLES) cameraSubtitlePixels(luma, w, h)
         else IntArray(luma.size) { cameraGray(luma[it].toInt() and 255) }
     // CameraController follows the sensor for analysis rotation even when the UI is locked.
@@ -129,7 +134,7 @@ private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix)
     }
     bitmapToView.postTranslate(pixels.left.toFloat(), pixels.top.toFloat())
     bitmapToView.postConcat(toView)
-    return CameraBitmap(bitmap, bitmapToView, region)
+    return CameraBitmap(bitmap, bitmapToView, region, softEdges)
 }
 
 private fun ImageProxy.copyLuma(crop: Rect): ByteArray {

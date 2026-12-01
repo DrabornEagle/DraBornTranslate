@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.draborneagle.draborntranslate.camera.CameraSpeakers
 import com.draborneagle.draborntranslate.camera.cameraTranslationMatches
 import com.draborneagle.draborntranslate.liveaudio.LiveMeaning
 import com.gametranslator.gametranslator_mobile.core.GamePackLibrary
@@ -29,6 +30,10 @@ internal class GameTranslatorEngine(
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
+    private val cameraSpeakers by lazy {
+        val catalog = runCatching { GtaMissionStore.catalog(app) }.getOrNull()
+        CameraSpeakers(catalog?.missions.orEmpty().flatMap { listOfNotNull(it.giver) + it.characters })
+    }
 
     override fun prepare(done: (Boolean) -> Unit) {
         if (closed) return
@@ -77,7 +82,7 @@ internal class GameTranslatorEngine(
                 complete()
                 return@execute
             }
-            val source = input.text
+            val source = if (input.readingArea == ReadingArea.SUBTITLES) cameraSpeakers.repair(input.text) else input.text
             val needsContext = !input.previousSubtitle.isNullOrBlank() && DialogueContext.mightNeedPrevious(source)
             val hud = if (input.readingArea == ReadingArea.GAME_TEXT) UiPrompts.translate(source) else null
             if (hud != null) {
@@ -114,7 +119,7 @@ internal class GameTranslatorEngine(
                             }
                         },
                     )
-                    val translated = pipeline.translate(input).text
+                    val translated = pipeline.translate(input.copy(text = source)).text
                         ?.takeIf { cameraTranslationMatches(source, it) }
                         ?.let(Gta6Profile::localizeSpeaker)
                     TranslationReply(text = translated)
