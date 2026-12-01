@@ -14,6 +14,8 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognizer
 import java.util.concurrent.Executor
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 internal data class CameraFrameRequest(val width: Int, val height: Int, val mode: CameraMode, val savedRegion: TextBox?)
@@ -97,7 +99,8 @@ private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix)
     val luma = copyLuma(pixels)
     val colors = if (target.mode == CameraMode.SUBTITLES) cameraSubtitlePixels(luma, w, h)
         else IntArray(luma.size) { cameraGray(luma[it].toInt() and 255) }
-    val rotation = imageInfo.rotationDegrees
+    // CameraController follows the sensor for analysis rotation even when the UI is locked.
+    val rotation = cameraPreviewRotation(toView)
     val rotate = Matrix().apply { setRotate(rotation.toFloat()) }
     val rotatedBounds = RectF(0f, 0f, w.toFloat(), h.toFloat()).apply { rotate.mapRect(this) }
     val upright = Matrix(rotate).apply { postTranslate(-rotatedBounds.left, -rotatedBounds.top) }
@@ -160,3 +163,10 @@ private fun Text.cameraLines(toView: Matrix, target: CameraFrameRequest): List<C
 
 private fun RectF.normalized(target: CameraFrameRequest) = TextBox(left.toDouble() / target.width,
     top.toDouble() / target.height, right.toDouble() / target.width, bottom.toDouble() / target.height)
+
+internal fun cameraPreviewRotation(bufferToView: Matrix): Int {
+    val axis = floatArrayOf(1f, 0f)
+    bufferToView.mapVectors(axis)
+    val turns = (atan2(axis[1].toDouble(), axis[0].toDouble()) / (PI / 2)).roundToInt()
+    return ((turns + 4) % 4) * 90
+}

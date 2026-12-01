@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
@@ -32,6 +33,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.draborneagle.draborntranslate.camera.PortalCameraActivity
+import com.draborneagle.draborntranslate.camera.cameraPreviewRotation
 import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
 import com.draborneagle.draborntranslate.liveaudio.DialoguePunctuation
 import com.draborneagle.draborntranslate.liveaudio.LiveAudioActivity
@@ -128,6 +130,18 @@ class ScreenNavigationTest {
             }
         } finally {
             settings.edit().putInt("orientation", oldOrientation).commit()
+        }
+    }
+
+    @Test
+    fun cameraCropUsesThePreviewRotationForEveryScreenOrientation() {
+        for (rotation in listOf(0, 90, 180, 270)) {
+            val mapping = Matrix().apply {
+                setRotate(rotation.toFloat())
+                postScale(.45f, .42f)
+                postTranslate(17f, 124f)
+            }
+            assertEquals(rotation, cameraPreviewRotation(mapping))
         }
     }
 
