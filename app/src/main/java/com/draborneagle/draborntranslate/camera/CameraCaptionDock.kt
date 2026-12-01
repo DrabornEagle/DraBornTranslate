@@ -79,4 +79,4 @@ internal class CameraCaptionDock(
 }
 
 internal fun cameraCaptionDockHeight(screenDp: Int, landscape: Boolean): Int =
-    if (landscape) (screenDp * .31f).roundToInt().coerceIn(84, 118) else 123
+    if (landscape) (screenDp * .25f).roundToInt().coerceIn(78, 96) else 123

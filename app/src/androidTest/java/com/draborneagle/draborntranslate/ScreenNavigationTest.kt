@@ -107,16 +107,20 @@ class ScreenNavigationTest {
     fun cameraTranslationOpensFromHomeAndOffersBothReadingModes() {
         val settings = app.getSharedPreferences("portal_camera", Context.MODE_PRIVATE)
         val oldOrientation = settings.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
+        val oldEnglish = settings.getBoolean("showEnglish", false)
         settings.edit().putInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT).commit()
         try {
             ActivityScenario.launch(HomeActivity::class.java).use {
                 waitFor { resumed() is HomeActivity }
+                assertReadingOrder(listOf("Canlı Kamera Çevirisi", "Canlı Ses Çevirisi"))
                 click("Canlı Kamera Çevirisi")
                 waitFor { resumed() is PortalCameraActivity && hasText("Yatay") }
                 assertTrue(hasText("Altyazı"))
                 assertTrue(hasText("Ekran metni"))
                 assertTrue(hasText("Odakla"))
                 assertTrue(hasText("Parlaklık"))
+                assertTrue(hasText("Dar açı"))
+                assertTrue(hasText("Geniş açı"))
                 assertEquals(PreviewView.ScaleType.FIT_CENTER, onMain {
                     (resumed()?.window?.decorView?.findChild { it is PreviewView } as? PreviewView)?.scaleType
                 })
@@ -127,13 +131,25 @@ class ScreenNavigationTest {
                 }
                 waitFor {
                     val decor = resumed()?.window?.decorView ?: return@waitFor false
-                    val viewer = decor.findChild { it is PreviewView } ?: return@waitFor false
+                    val viewer = decor.findChild { it is PreviewView } as? PreviewView ?: return@waitFor false
                     val dock = decor.findChild { it is CameraCaptionDock } ?: return@waitFor false
+                    val modes = decor.findChild { it is TextView && it.text == "Altyazı" } ?: return@waitFor false
                     val cameraRect = Rect()
                     val dockRect = Rect()
+                    val modesRect = Rect()
                     viewer.getGlobalVisibleRect(cameraRect) && dock.getGlobalVisibleRect(dockRect) &&
+                        modes.getGlobalVisibleRect(modesRect) && modesRect.left >= cameraRect.right &&
+                        viewer.scaleType == PreviewView.ScaleType.FILL_CENTER && cameraRect.width() > decor.width * .68f &&
                         dockRect.top >= cameraRect.bottom && dockRect.width() > viewer.width && dockRect.width() > decor.width * .80f
                 }
+                assertFalse(hasText("Dar açı"))
+                click("Kamera ayarları")
+                waitForAccessible("İngilizceyi göster", "camera-options")
+                val english = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow
+                    ?.findAccessibilityNodeInfosByText("İngilizceyi göster")?.firstOrNull { it.isCheckable })
+                assertEquals(oldEnglish, english.isChecked)
+                assertTrue(english.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                waitFor { settings.getBoolean("showEnglish", false) != oldEnglish }
                 click("Ekran metni")
                 click("Dikey")
                 waitFor {
@@ -143,7 +159,7 @@ class ScreenNavigationTest {
                 onMain { resumed()?.finish() }
             }
         } finally {
-            settings.edit().putInt("orientation", oldOrientation).commit()
+            settings.edit().putInt("orientation", oldOrientation).putBoolean("showEnglish", oldEnglish).commit()
         }
     }
 

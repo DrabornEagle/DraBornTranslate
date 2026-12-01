@@ -297,6 +297,7 @@ class HomeActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         content.addView(homeCover(connectionStatus))
+        CameraEntry.add(this, content)
         LiveAudioEntry.add(this, content)
         content.addBelow(copy("Bağlantılar", 22, Palette.white, true).apply { isAccessibilityHeading = true }, 18)
         content.addBelow(actionRow(
@@ -319,7 +320,6 @@ class HomeActivity : Activity() {
         content.addBelow(connectionOption("Görev ara", R.drawable.ic_game_package, Palette.purple) {
             open(GtaMissionSearchActivity::class.java)
         }, 8)
-        CameraEntry.add(this, content)
         if (savedInstanceState == null && ImportedGamePack.hasGta(this)) checkInstalledPack()
     }
 

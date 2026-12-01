@@ -14,7 +14,6 @@ import org.jf.dexlib2.iface.ClassDef;
 import org.jf.dexlib2.iface.Method;
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction;
 import org.jf.dexlib2.iface.reference.MethodReference;
-import org.jf.dexlib2.iface.reference.StringReference;
 import org.jf.dexlib2.immutable.ImmutableClassDef;
 import org.jf.dexlib2.immutable.ImmutableMethod;
 import org.jf.dexlib2.immutable.reference.ImmutableMethodReference;
@@ -26,6 +25,7 @@ final class PortalDelta {
     private static final String HOME = APP + "HomeActivity;";
     private static final String CAMERA = APP + "camera/";
     private static final String ENTRY = CAMERA + "CameraEntry;";
+    private static final String LIVE_AUDIO_ENTRY = APP + "liveaudio/LiveAudioEntry;";
     private static final MethodReference ADD_ENTRY = new ImmutableMethodReference(
         ENTRY, "add", List.of("Landroid/app/Activity;", "Landroid/widget/LinearLayout;"), "V");
 
@@ -140,25 +140,20 @@ final class PortalDelta {
 
     private static Method withEntry(Method method) {
         var body = new MutableMethodImplementation(method.getImplementation());
-        int activity = body.getRegisterCount() - 2;
-        int missionTitle = -1;
         var instructions = body.getInstructions();
         for (int i = 0; i < instructions.size(); i++) {
             var instruction = instructions.get(i);
-            if (!(instruction instanceof ReferenceInstruction ref)) continue;
-            if (ref.getReference() instanceof StringReference str && str.getString().equals("Görev Ara/Oku")) {
-                missionTitle = i;
-            }
-            if (missionTitle >= 0 && i - missionTitle <= 12 && instruction instanceof BuilderInstruction35c invoke
-                    && ref.getReference() instanceof MethodReference call && call.getDefiningClass().equals(APP + "AppScreensKt;")
-                    && call.getName().equals("addBelow") && invoke.getRegisterCount() == 3) {
-                body.addInstruction(i + 1, new BuilderInstruction35c(
-                    Opcode.INVOKE_STATIC, 2, activity, invoke.getRegisterC(), 0, 0, 0, ADD_ENTRY));
+            if (instruction instanceof BuilderInstruction35c invoke && invoke.getOpcode() == Opcode.INVOKE_STATIC
+                    && invoke.getRegisterCount() == 2 && invoke.getReference() instanceof MethodReference call
+                    && call.getDefiningClass().equals(LIVE_AUDIO_ENTRY) && call.getName().equals("add")
+                    && call.getParameterTypes().equals(ADD_ENTRY.getParameterTypes())) {
+                body.addInstruction(i, new BuilderInstruction35c(
+                    Opcode.INVOKE_STATIC, 2, invoke.getRegisterC(), invoke.getRegisterD(), 0, 0, 0, ADD_ENTRY));
                 return new ImmutableMethod(method.getDefiningClass(), method.getName(), method.getParameters(),
                     method.getReturnType(), method.getAccessFlags(), method.getAnnotations(), method.getHiddenApiRestrictions(), body);
             }
         }
-        throw new IllegalArgumentException("Could not locate the mission tile in the released home screen");
+        throw new IllegalArgumentException("Could not locate the live audio tile in the released home screen");
     }
 
     private static void assertCameraLinks(Map<String, ClassDef> compiled, Map<String, ClassDef> result) {

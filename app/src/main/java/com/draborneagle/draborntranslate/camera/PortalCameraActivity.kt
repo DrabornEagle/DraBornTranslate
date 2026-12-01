@@ -8,7 +8,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -23,7 +22,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -35,6 +34,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
@@ -47,6 +47,7 @@ import com.draborneagle.draborntranslate.Palette
 import com.draborneagle.draborntranslate.R
 import com.draborneagle.draborntranslate.actionRow
 import com.draborneagle.draborntranslate.addBelow
+import com.draborneagle.draborntranslate.blend
 import com.draborneagle.draborntranslate.copy
 import com.draborneagle.draborntranslate.dp
 import com.draborneagle.draborntranslate.filled
@@ -87,6 +88,14 @@ class PortalCameraActivity : ComponentActivity() {
     private lateinit var regionButton: Button
     private lateinit var focusButton: Button
     private lateinit var modeButtons: Map<CameraMode, Button>
+    private var angleControls: View? = null
+    private var angleButtons = emptyMap<CameraAngle, Button>()
+    private var wideCamera: WideCamera? = null
+    private var anglesChecked = false
+    private var preferredAngle = CameraAngle.NARROW
+    private var usingWideLens = false
+    private var changingZoom = false
+    private var menu: PopupWindow? = null
     private var controller: LifecycleCameraController? = null
     private var frameAnalyzer: CameraFrameAnalyzer? = null
     private var wanted = false
@@ -119,6 +128,7 @@ class PortalCameraActivity : ComponentActivity() {
         region = savedRegion()
         readingRegion = region ?: mode.defaultRegion
         showEnglish = preferences.getBoolean("showEnglish", false)
+        if (savedInstanceState?.getBoolean("wideAngle") == true) preferredAngle = CameraAngle.WIDE
         if (mode == CameraMode.SUBTITLES) {
             savedInstanceState?.getString("lastSubtitle")?.let {
                 lastSubtitle = CameraCaption(it, savedInstanceState?.getString("lastOriginal").orEmpty())
@@ -131,6 +141,7 @@ class PortalCameraActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("cameraWanted", wanted)
+        outState.putBoolean("wideAngle", preferredAngle == CameraAngle.WIDE)
         lastSubtitle?.let {
             outState.putString("lastSubtitle", it.turkish)
             outState.putString("lastOriginal", it.english)
@@ -150,6 +161,8 @@ class PortalCameraActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        menu?.dismiss()
+        menu = null
         stopCamera()
         super.onPause()
     }
@@ -174,11 +187,14 @@ class PortalCameraActivity : ComponentActivity() {
         translator.prepare {}
         val camera = LifecycleCameraController(this)
         controller = camera
+        val wideLens = (wideCamera as? WideCamera.Lens)
+            ?.takeIf { !landscape && preferredAngle == CameraAngle.WIDE }
+        usingWideLens = wideLens != null
         val analyzer = CameraFrameAnalyzer(recognizer.value, mainExecutor) { result ->
             if (controller === camera && streaming && !editing) onFrameReading(result)
         }.also { frameAnalyzer = it }
         try {
-            camera.cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+            camera.cameraSelector = wideLens?.selector ?: CameraSelector.DEFAULT_BACK_CAMERA
             camera.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
             camera.imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
             camera.imageAnalysisOutputImageFormat = ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
@@ -191,6 +207,9 @@ class PortalCameraActivity : ComponentActivity() {
             camera.bindToLifecycle(this)
             camera.tapToFocusState.observe(this) { state ->
                 if (controller === camera && streaming) onTapFocusState(state)
+            }
+            if (!landscape) camera.zoomState.observe(this) {
+                if (controller === camera) paintAngles()
             }
             val initial = camera.initializationFuture
             initial.addListener({
@@ -209,6 +228,10 @@ class PortalCameraActivity : ComponentActivity() {
 
     private fun cameraStateChanged(state: CameraState) {
         val code = state.error?.code ?: return
+        if (usingWideLens && (code == CameraState.ERROR_STREAM_CONFIG || code == CameraState.ERROR_CAMERA_FATAL_ERROR)) {
+            recoverFromWideLens()
+            return
+        }
         failure = when (code) {
             CameraState.ERROR_CAMERA_IN_USE, CameraState.ERROR_MAX_CAMERAS_IN_USE -> "Kamerayı başka bir uygulama kullanıyor."
             CameraState.ERROR_CAMERA_DISABLED -> "Android’de kamera erişimi kapalı."
@@ -219,6 +242,10 @@ class PortalCameraActivity : ComponentActivity() {
 
     private fun cameraFailed(error: Throwable) {
         Log.w("PortalCamera", "Kamera başlatılamadı", error)
+        if (usingWideLens) {
+            recoverFromWideLens()
+            return
+        }
         wanted = false
         failure = "Kamera başlatılamadı. Tekrar deneyin."
         stopCamera()
@@ -228,6 +255,8 @@ class PortalCameraActivity : ComponentActivity() {
         streaming = false
         val previous = controller
         controller = null
+        usingWideLens = false
+        changingZoom = false
         frameAnalyzer?.request = null
         frameAnalyzer = null
         refocus = false
@@ -240,6 +269,7 @@ class PortalCameraActivity : ComponentActivity() {
         previous?.clearImageAnalysisAnalyzer()
         previous?.cameraInfo?.cameraState?.removeObservers(this)
         previous?.tapToFocusState?.removeObservers(this)
+        previous?.zoomState?.removeObservers(this)
         preview.controller = null
         previous?.unbind()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -249,10 +279,103 @@ class PortalCameraActivity : ComponentActivity() {
 
     private fun updateFrameRequest() {
         val analyzer = frameAnalyzer ?: return
-        val next = if (streaming && !editing && preview.width > 0 && preview.height > 0) {
+        val next = if (streaming && !editing && !changingZoom && preview.width > 0 && preview.height > 0) {
             CameraFrameRequest(preview.width, preview.height, mode, region)
         } else null
         if (analyzer.request != next) analyzer.request = next
+    }
+
+    private fun resolveCameraAngles() {
+        if (landscape || usingWideLens) return
+        val camera = controller ?: return
+        if (anglesChecked) {
+            if (preferredAngle == CameraAngle.WIDE) selectAngle(CameraAngle.WIDE)
+            return
+        }
+        val minimum = camera.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1f
+        if (minimum < 1f) {
+            wideCamera = WideCamera.Zoom(minimum)
+            anglesChecked = true
+            if (preferredAngle == CameraAngle.WIDE) selectAngle(CameraAngle.WIDE)
+            return
+        }
+        val provider = ProcessCameraProvider.getInstance(this)
+        provider.addListener({
+            if (controller !== camera) return@addListener
+            wideCamera = runCatching { wideRearLens(provider.get().getAvailableCameraInfos()) }
+                .onFailure { Log.w("PortalCamera", "Geniş açı kamera bilgisi alınamadı", it) }
+                .getOrNull()
+            anglesChecked = true
+            if (preferredAngle == CameraAngle.WIDE && wideCamera != null) selectAngle(CameraAngle.WIDE)
+            paintAngles()
+        }, mainExecutor)
+    }
+
+    private fun selectAngle(angle: CameraAngle) {
+        val camera = controller ?: return
+        if (!streaming || editing || changingZoom) return
+        val wide = wideCamera
+        if (angle == CameraAngle.WIDE && wide == null) return
+        if (wide is WideCamera.Lens && usingWideLens != (angle == CameraAngle.WIDE)) {
+            preferredAngle = angle
+            stopCamera()
+            startCamera()
+            return
+        }
+        val zoom = camera.zoomState.value ?: return
+        val ratio = if (angle == CameraAngle.WIDE && wide is WideCamera.Zoom) wide.ratio
+            else 1f.coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
+        if (zoom.zoomRatio == ratio) {
+            preferredAngle = angle
+            return
+        }
+
+        changingZoom = true
+        focusRequest++
+        focusNotice++
+        focusStatus = null
+        overlay.focus = null
+        refocus = true
+        softFrames = 0
+        updateFrameRequest()
+        session.reset(mode)
+        val change = camera.setZoomRatio(ratio)
+        change.addListener({
+            if (controller !== camera) return@addListener
+            changingZoom = false
+            frameAnalyzer?.ocrAfter = SystemClock.elapsedRealtime() + 180L
+            updateFrameRequest()
+            runCatching { change.get() }
+                .onSuccess {
+                    preferredAngle = angle
+                    showOutput()
+                }
+                .onFailure { announceFocus("Kamera açısı değiştirilemedi. Tekrar deneyin.") }
+        }, mainExecutor)
+    }
+
+    private fun recoverFromWideLens() {
+        wideCamera = null
+        preferredAngle = CameraAngle.NARROW
+        stopCamera()
+        startCamera()
+        announceFocus("Geniş açı kamerası açılamadı.")
+    }
+
+    private fun paintAngles() {
+        val controls = angleControls ?: return
+        controls.visibility = if (editing) View.GONE else View.VISIBLE
+        val usingWide = usingWideLens || (controller?.zoomState?.value?.zoomRatio ?: 1f) < 1f
+        angleButtons.forEach { (angle, button) ->
+            val wide = angle == CameraAngle.WIDE
+            val enabled = streaming && !editing && !changingZoom && (!wide || wideCamera != null)
+            val selected = wide == usingWide
+            if (button.isSelected != selected) button.miamiChoice(selected, if (wide) Miami.lavender else Miami.aqua)
+            button.isEnabled = enabled
+            button.alpha = if (enabled || selected) 1f else .5f
+            if (wide) button.contentDescription = if (anglesChecked && wideCamera == null)
+                "Geniş açı kamerasına erişilemiyor" else angle.label
+        }
     }
 
     private fun onFrameReading(frame: CameraFrameReading?) {
@@ -402,15 +525,17 @@ class PortalCameraActivity : ComponentActivity() {
 
     private fun createScreen() {
         val header = titleBar("Canlı Kamera Çevirisi", Miami.aqua).apply {
+            if (landscape) setPadding(dp(12), dp(4), dp(12), dp(4))
             addView(press(if (landscape) "Dikey" else "Yatay", Miami.lavender) {
                 changeOrientation(if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                     else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-            }, LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(6) })
+            }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(6) })
             addView(ImageButton(this@PortalCameraActivity).apply {
                 contentDescription = "Kamera ayarları"
                 setImageResource(R.drawable.ic_more_vert)
-                setColorFilter(Miami.aqua)
-                background = RippleDrawable(ColorStateList.valueOf(0x30FFFFFF), filled(Miami.surface, 14, Miami.edge), null)
+                setColorFilter(Miami.lavender)
+                background = RippleDrawable(ColorStateList.valueOf(0x30FFFFFF),
+                    blend(0xFF362757.toInt(), 0xFF17283D.toInt(), 16), null)
                 setOnClickListener { openMenu(this) }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
@@ -418,7 +543,7 @@ class PortalCameraActivity : ComponentActivity() {
         val modes = actionRow(modeButtons.getValue(CameraMode.SUBTITLES), modeButtons.getValue(CameraMode.SCREEN))
         preview = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            scaleType = PreviewView.ScaleType.FIT_CENTER
+            scaleType = if (landscape) PreviewView.ScaleType.FILL_CENTER else PreviewView.ScaleType.FIT_CENTER
             isClickable = true
             contentDescription = "Odaklamak için kamera görüntüsüne dokun"
         }
@@ -431,19 +556,25 @@ class PortalCameraActivity : ComponentActivity() {
             background = filled(0xE60E1425.toInt(), 14)
         }
         val viewer = FrameLayout(this).apply {
-            background = filled(Color.BLACK, 16, Miami.edge)
+            background = filled(Miami.surface, 16, Miami.edge)
             clipToOutline = true
             addView(preview, FrameLayout.LayoutParams(-1, -1))
             addView(this@PortalCameraActivity.overlay, FrameLayout.LayoutParams(-1, -1))
+            if (!landscape) {
+                addView(createAngleControls(), FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(10)
+                    marginEnd = dp(10)
+                })
+            }
             addView(guide, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply {
                 marginStart = dp(12)
                 marginEnd = dp(12)
             })
         }
         cameraButton = press("Kamerayı aç", Miami.aqua, ::toggleCamera)
-        regionButton = press("Alan seç", action = { setEditing(!editing) })
+        regionButton = press("Alan seç", Miami.coral) { setEditing(!editing) }
         focusButton = press("Odakla", Miami.lavender) { focusReadingArea(showFeedback = true) }
-        val brightness = press("Parlaklık") { showExposureOptions() }
+        val brightness = press("Parlaklık", Miami.pink, ::showExposureOptions)
         val controls = actionRow(cameraButton, regionButton)
         val cameraControls = actionRow(focusButton, brightness)
         captionDock = CameraCaptionDock(this, landscape, ::showFullTranslation) {
@@ -454,12 +585,13 @@ class PortalCameraActivity : ComponentActivity() {
                 val buttons = listOf(modes, controls, cameraControls)
                 buttons.forEach { strip ->
                     for (index in 0 until strip.childCount) {
-                        val button = strip.getChildAt(index)
-                        button.layoutParams.height = dp(44)
-                        button.setPadding(dp(4), 0, dp(4), 0)
+                        val button = strip.getChildAt(index) as Button
+                        button.textSize = 13f
+                        button.maxLines = 2
+                        button.setPadding(dp(4), dp(3), dp(4), dp(3))
                     }
                 }
-                val toolsWidth = (resources.configuration.screenWidthDp * .30f).roundToInt().coerceIn(198, 250)
+                val toolsWidth = (resources.configuration.screenWidthDp * .24f).roundToInt().coerceIn(164, 208)
                 addView(row().apply {
                     gravity = Gravity.TOP
                     addView(viewer, LinearLayout.LayoutParams(0, -1, 1f))
@@ -495,11 +627,28 @@ class PortalCameraActivity : ComponentActivity() {
             if (active && !wasStreaming) {
                 refocus = true
                 applyExposure()
+                resolveCameraAngles()
             } else if (wasStreaming && !active) session.reset(mode)
             showOutput()
         }
         paintModes()
     }
+
+    private fun createAngleControls() = row().apply {
+        background = filled(0xDB11162B.toInt(), 17, Miami.edge)
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        angleButtons = CameraAngle.entries.associateWith { angle ->
+            press(angle.label) { selectAngle(angle) }.apply {
+                textSize = 13f
+                setPadding(dp(9), 0, dp(9), 0)
+                miamiChoice(angle == CameraAngle.NARROW, if (angle == CameraAngle.NARROW) Miami.aqua else Miami.lavender)
+            }.also { button ->
+                addView(button, LinearLayout.LayoutParams(-2, -2).apply {
+                    if (angle == CameraAngle.WIDE) marginStart = dp(4)
+                })
+            }
+        }
+    }.also { angleControls = it }
 
     private fun showOutput() {
         val first = output.showing.firstOrNull()
@@ -509,6 +658,7 @@ class PortalCameraActivity : ComponentActivity() {
         val nextStatus = failure ?: focusStatus ?: when {
             editing -> "Okuma alanı seçiliyor"
             controller != null && !streaming -> "Kamera açılıyor…"
+            changingZoom -> "Kamera açısı değişiyor…"
             current == null && shown != null -> "Son altyazı"
             !streaming -> "Kamera duraklatıldı"
             softFrames >= 2 -> "Görüntü netleşiyor…"
@@ -523,15 +673,16 @@ class PortalCameraActivity : ComponentActivity() {
         overlay.translations = if (mode == CameraMode.SCREEN) output.showing else emptyList()
         val guidance = when {
             editing -> "Okumak istediğin alanı sürükleyerek çiz."
-            controller == null -> "GTA 6’da İngilizce altyazıları aç. Portal ekranını daha geniş görmek için Yatay’a dokun."
+            controller == null -> "GTA 6’da İngilizce altyazıları aç ve kamerayı Portal ekranına tut."
             else -> ""
         }
         guide.update(guidance)
         guide.visibility = if (guidance.isEmpty()) View.GONE else View.VISIBLE
         cameraButton.update(if (controller != null) "Duraklat" else "Kamerayı aç")
-        regionButton.isEnabled = streaming
-        focusButton.isEnabled = streaming && !editing
+        regionButton.isEnabled = streaming && !changingZoom
+        focusButton.isEnabled = streaming && !editing && !changingZoom
         regionButton.update(if (editing) "Bitir" else "Alan seç")
+        paintAngles()
     }
 
     private fun showFullTranslation() {
@@ -556,7 +707,9 @@ class PortalCameraActivity : ComponentActivity() {
         paintModes()
     }
 
-    private fun paintModes() = modeButtons.forEach { (pick, button) -> button.miamiChoice(pick == mode, Miami.aqua) }
+    private fun paintModes() = modeButtons.forEach { (pick, button) ->
+        button.miamiChoice(pick == mode, if (pick == CameraMode.SUBTITLES) Miami.aqua else Miami.lavender)
+    }
 
     private fun setEditing(value: Boolean) {
         editing = value
@@ -584,39 +737,37 @@ class PortalCameraActivity : ComponentActivity() {
     private fun regionKey() = "${mode.name}.${if (landscape) "landscape" else "portrait"}"
 
     private fun openMenu(anchor: View) {
-        PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, "İngilizceyi göster").setCheckable(true).setChecked(showEnglish)
-            menu.add(0, 2, 0, "Okuma alanını sıfırla")
-            menu.add(0, 3, 0, "GTA 6 altyazı paketi")
-            menu.add(0, 4, 0, "Kullanım")
-            menu.add(0, 5, 0, "Otomatik döndür")
-            setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    1 -> {
-                        showEnglish = !showEnglish
-                        preferences.edit().putBoolean("showEnglish", showEnglish).apply()
-                        showOutput()
-                    }
-                    2 -> {
-                        preferences.edit().remove(regionKey()).apply()
-                        region = null
-                        readingRegion = mode.defaultRegion
-                        refocus = streaming
-                        setEditing(false)
-                    }
-                    3 -> startActivity(Intent(this@PortalCameraActivity, GamePacksActivity::class.java))
-                    4 -> AlertDialog.Builder(this@PortalCameraActivity).setTitle("Portal ekranını okut")
-                        .setMessage("Yatay’a dokun ve telefonu Portal’a paralel tut. Alan seç ile altyazının etrafına çerçeve çiz. " +
-                            "Odakla düğmesine veya görüntüdeki altyazıya dokun. Yazı parlaklıktan dağılıyorsa Parlaklık menüsünden Daha koyu’yu seç. " +
-                            "Yakınlaştırmak için iki parmağını aç.")
-                        .setPositiveButton("Tamam", null).show()
-                    5 -> changeOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
-                    else -> return@setOnMenuItemClickListener false
-                }
-                true
-            }
-            show()
-        }
+        menu?.dismiss()
+        menu = showCameraOptions(anchor, listOf(
+            CameraMenuOption("İngilizceyi göster", R.drawable.ic_mission_text, Miami.aqua, showEnglish) {
+                showEnglish = !showEnglish
+                preferences.edit().putBoolean("showEnglish", showEnglish).apply()
+                showOutput()
+            },
+            CameraMenuOption("Okuma alanını sıfırla", R.drawable.ic_focus_region, Miami.coral) {
+                preferences.edit().remove(regionKey()).apply()
+                region = null
+                readingRegion = mode.defaultRegion
+                refocus = streaming
+                setEditing(false)
+            },
+            CameraMenuOption("GTA 6 altyazı paketi", R.drawable.ic_game_package, Miami.lavender) {
+                startActivity(Intent(this, GamePacksActivity::class.java))
+            },
+            CameraMenuOption("Kullanım", R.drawable.ic_portal_steps, Miami.pink, action = ::showUsage),
+            CameraMenuOption("Otomatik döndür", android.R.drawable.ic_menu_rotate, Palette.blue,
+                requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR) {
+                changeOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
+            },
+        ))
+    }
+
+    private fun showUsage() {
+        AlertDialog.Builder(this).setTitle("Portal ekranını okut")
+            .setMessage("Telefonu Portal’a paralel tut. Alan seç ile altyazının etrafına çerçeve çiz. " +
+                "Odakla düğmesine veya görüntüdeki altyazıya dokun. Yazı parlaklıktan dağılıyorsa Parlaklık menüsünden Daha koyu’yu seç. " +
+                "Dikeyde daha geniş bir görüntü için Geniş açı’ya dokun. Yakınlaştırmak için iki parmağını aç.")
+            .setPositiveButton("Tamam", null).show()
     }
 
     private fun TextView.update(value: String) {
