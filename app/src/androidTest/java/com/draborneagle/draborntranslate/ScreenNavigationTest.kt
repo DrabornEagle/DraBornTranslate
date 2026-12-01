@@ -58,6 +58,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -142,6 +143,42 @@ class ScreenNavigationTest {
                 postTranslate(17f, 124f)
             }
             assertEquals(rotation, cameraPreviewRotation(mapping))
+        }
+    }
+
+    @Test
+    fun releasedMissionSearchAndReader() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("releasedMissionParity") == "true")
+        val catalog = checkNotNull(GtaMissionStore.catalog(app))
+        assertEquals("2026.11.28.13", catalog.version)
+        assertEquals(204, catalog.missions.size)
+
+        ActivityScenario.launch(HomeActivity::class.java).use {
+            waitFor { resumed() is HomeActivity }
+            click("Görev Ara/Oku")
+            waitFor { hasText("Ana görev") && hasText("Yan görev") && hasText("Bölüm 1") }
+            click("Ana görev")
+            click("Bölüm 1")
+            click("İngilizce")
+            waitFor { hasText("Main mission") && hasText("Chapter 1") }
+            onMain { (resumed()?.window?.decorView?.findChild { it is EditText } as EditText).setText("Gone Fishing") }
+            waitFor { hasText("Gone Fishing") }
+            assertNotNull(onMain {
+                resumed()?.window?.decorView?.findChild { it.contentDescription == "Mission marker" }
+            })
+            screenshot("released-gorev-ara-oku")
+            click("Gone Fishing")
+            waitFor { resumed() is GtaMissionDetailsActivity && hasText("Görev metinleri") }
+            click("Görev metinleri")
+            waitFor { hasText("Daha Fazla Oku") && hasText("Hızlı Oku") }
+            click("Hızlı Oku")
+            waitFor { hasText("Daha Fazla Oku") }
+            assertFalse(hasText("Görev konuşmaları yükleniyor…"))
+            assertNotNull(onMain {
+                resumed()?.window?.decorView?.findChild { it.contentDescription == "Sayfanın başına dön" }
+            })
+            screenshot("released-gorev-hizli-oku")
+            onMain { resumed()?.finish() }
         }
     }
 
