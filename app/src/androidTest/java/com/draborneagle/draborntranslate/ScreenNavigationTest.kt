@@ -148,6 +148,7 @@ class ScreenNavigationTest {
                     viewer.getGlobalVisibleRect(cameraRect) && dock.getGlobalVisibleRect(dockRect) &&
                         controls.getGlobalVisibleRect(controlsRect) && portrait.getGlobalVisibleRect(portraitRect) &&
                         controlsRect.right <= portraitRect.left && controlsRect.height() <= app.dp(40) &&
+                        controls.paddingStart >= app.dp(10) && controls.paddingEnd >= app.dp(10) &&
                         viewer.scaleType == PreviewView.ScaleType.FIT_CENTER && cameraRect.width() > decor.width * .85f &&
                         (viewer.background as? ColorDrawable)?.color == Color.TRANSPARENT &&
                         (viewer.parent as View).background == null &&

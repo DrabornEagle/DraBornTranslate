@@ -14,11 +14,11 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import com.draborneagle.draborntranslate.Miami
 import com.draborneagle.draborntranslate.Palette
+import com.draborneagle.draborntranslate.R
 import com.draborneagle.draborntranslate.dp
 import com.draborneagle.draborntranslate.mix
 import com.draborneagle.draborntranslate.pageRoot
 import com.draborneagle.draborntranslate.press
-import com.draborneagle.draborntranslate.R
 
 internal fun Activity.cameraPage(content: View) {
     pageRoot(FrameLayout(this).apply {
@@ -47,8 +47,13 @@ internal fun Context.cameraAction(label: String, accent: Int, inset: Int = 0, ac
     }
 
 internal fun Button.cameraChoice(selected: Boolean, accent: Int, inset: Int = 0) {
+    val start = paddingStart
+    val top = paddingTop
+    val end = paddingEnd
+    val bottom = paddingBottom
     isSelected = selected
     background = context.cameraButtonSurface(accent, selected, inset)
+    setPaddingRelative(start, top, end, bottom)
     setTextColor(ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
         intArrayOf(Palette.quiet, if (selected) Miami.night else accent),
@@ -62,8 +67,8 @@ internal fun Context.cameraIcon(icon: Int, label: String, accent: Int, inset: In
         setImageResource(icon)
         setColorFilter(accent)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
-        setPadding(dp(10), dp(10), dp(10), dp(10))
         background = cameraButtonSurface(accent, false, inset)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
         setOnClickListener { action(it) }
     }
 

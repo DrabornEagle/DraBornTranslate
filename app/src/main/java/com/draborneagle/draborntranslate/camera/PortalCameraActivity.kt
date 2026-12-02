@@ -539,7 +539,7 @@ class PortalCameraActivity : ComponentActivity() {
         })
         if (landscape) {
             addView(cameraAction("Kontroller", Miami.aqua, inset) {}.apply {
-                textSize = 13f
+                compactHeaderAction()
                 val chevron = getDrawable(android.R.drawable.arrow_down_float)?.mutate()?.apply {
                     setTint(Miami.aqua)
                     setBounds(0, 0, dp(10), dp(10))
@@ -552,9 +552,15 @@ class PortalCameraActivity : ComponentActivity() {
         addView(cameraAction(if (landscape) "Dikey" else "Yatay", Miami.pink, inset) {
             changeOrientation(if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-        }.apply { if (landscape) textSize = 13f }, LinearLayout.LayoutParams(-2, height).apply { marginEnd = dp(4) })
+        }.apply { if (landscape) compactHeaderAction() }, LinearLayout.LayoutParams(-2, height).apply { marginEnd = dp(4) })
         addView(cameraIcon(R.drawable.ic_more_vert, "Kamera ayarları", Miami.lavender, inset, ::openMenu),
             LinearLayout.LayoutParams(height, height))
+    }
+
+    private fun Button.compactHeaderAction() {
+        textSize = 13f
+        minimumWidth = 0
+        minWidth = 0
     }
 
     private fun createScreen() {
