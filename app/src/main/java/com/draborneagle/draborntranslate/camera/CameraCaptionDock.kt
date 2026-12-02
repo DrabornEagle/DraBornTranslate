@@ -21,7 +21,7 @@ internal data class CameraCaption(val turkish: String, val english: String)
 
 internal class CameraCaptionDock(
     context: Context,
-    landscape: Boolean,
+    private val landscape: Boolean,
     openTranslation: () -> Unit,
     installPack: () -> Unit,
 ) : LinearLayout(context) {
@@ -31,7 +31,7 @@ internal class CameraCaptionDock(
     }
     private val expand = context.press("Tam metin", Miami.lavender, openTranslation)
     private val pack = context.press("Paketi ekle", action = installPack)
-    private val caption = context.copy("", if (landscape) 17 else 19, Palette.white, true).apply {
+    private val caption = context.copy("", if (landscape) 16 else 19, Palette.white, true).apply {
         breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
         setLineSpacing(context.dp(2).toFloat(), 1f)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
@@ -49,17 +49,27 @@ internal class CameraCaptionDock(
 
     init {
         orientation = VERTICAL
-        setPadding(context.dp(13), context.dp(4), context.dp(13), context.dp(7))
+        setPadding(context.dp(13), context.dp(4), context.dp(13), context.dp(if (landscape) 4 else 7))
         background = context.filled(Miami.surface, 16, Miami.edge)
         listOf(pack, expand).forEach { button -> button.setPadding(context.dp(10), 0, context.dp(10), 0) }
+        val toolbarHeight = context.dp(if (landscape) 27 else 36)
         val toolbar = context.row().apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(status, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(pack, LayoutParams(LayoutParams.WRAP_CONTENT, context.dp(36)).apply { marginStart = context.dp(6) })
-            addView(expand, LayoutParams(LayoutParams.WRAP_CONTENT, context.dp(36)).apply { marginStart = context.dp(6) })
+            addView(pack, LayoutParams(LayoutParams.WRAP_CONTENT, toolbarHeight).apply { marginStart = context.dp(6) })
+            addView(expand, LayoutParams(LayoutParams.WRAP_CONTENT, toolbarHeight).apply { marginStart = context.dp(6) })
         }
-        addView(toolbar, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(36)))
-        addView(reading, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = context.dp(3) })
+        addView(toolbar, LayoutParams(LayoutParams.MATCH_PARENT, toolbarHeight))
+        addView(reading, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            topMargin = context.dp(if (landscape) 1 else 3)
+        })
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = if (landscape && MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.AT_MOST) {
+            MeasureSpec.makeMeasureSpec(minOf(context.dp(560), MeasureSpec.getSize(widthMeasureSpec)), MeasureSpec.EXACTLY)
+        } else widthMeasureSpec
+        super.onMeasure(width, heightMeasureSpec)
     }
 
     fun render(label: String, next: CameraCaption?, showEnglish: Boolean, packReady: Boolean) {
@@ -79,4 +89,4 @@ internal class CameraCaptionDock(
 }
 
 internal fun cameraCaptionDockHeight(screenDp: Int, landscape: Boolean): Int =
-    if (landscape) (screenDp * .25f).roundToInt().coerceIn(78, 96) else 123
+    if (landscape) (screenDp * .22f).roundToInt().coerceIn(64, 76) else 123

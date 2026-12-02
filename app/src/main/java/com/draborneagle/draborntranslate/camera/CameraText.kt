@@ -60,7 +60,7 @@ private fun subtitle(lines: List<CameraLine>, region: TextBox, softEdges: Boolea
             abs(line.box.centerX - anchor.box.centerX) <= region.width * (if (line.block == anchor.block) .24 else .14) &&
             (line.block == anchor.block || minOf(line.box.right, anchor.box.right) > maxOf(line.box.left, anchor.box.left)))
     }.sortedBy { abs(it.box.centerY - anchor.box.centerY) }.take(3).sortedBy { it.box.top }
-    return if (!softEdges || group.all { it.confidence >= .65f }) combine(group) else null
+    return if (!softEdges || group.all { it.confidence <= 0f || it.confidence >= .55f }) combine(group) else null
 }
 
 private fun combine(lines: List<CameraLine>): CameraText = CameraText(
@@ -74,13 +74,18 @@ internal val TextBox.height get() = bottom - top
 internal val TextBox.centerX get() = (left + right) / 2
 internal val TextBox.centerY get() = (top + bottom) / 2
 
-internal fun cameraReadingRegion(viewport: TextBox, mode: CameraMode, saved: TextBox?): TextBox {
+internal fun cameraReadingRegion(
+    viewport: TextBox,
+    mode: CameraMode,
+    saved: TextBox?,
+    widerSubtitles: Boolean = false,
+): TextBox {
     if (saved != null) {
         val clipped = TextBox(maxOf(saved.left, viewport.left), maxOf(saved.top, viewport.top),
             minOf(saved.right, viewport.right), minOf(saved.bottom, viewport.bottom))
         if (clipped.width >= viewport.width * .12 && clipped.height >= viewport.height * .06) return clipped
     }
-    val band = mode.defaultRegion
+    val band = if (widerSubtitles && mode == CameraMode.SUBTITLES) TextBox(.06, .48, .94, .99) else mode.defaultRegion
     return TextBox(viewport.left + band.left * viewport.width, viewport.top + band.top * viewport.height,
         viewport.left + band.right * viewport.width, viewport.top + band.bottom * viewport.height)
 }

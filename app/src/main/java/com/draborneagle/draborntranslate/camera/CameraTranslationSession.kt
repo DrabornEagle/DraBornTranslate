@@ -23,8 +23,7 @@ internal class CameraTranslationSession(
     private data class Target(val text: CameraText, val previous: String? = null)
     private data class CacheKey(val mode: CameraMode, val text: String, val previous: String?)
 
-    private val captions = SubtitleStabilizer(clearAfterMs = 620, clock = clock,
-        acceptCompletedSentence = false, minTextLength = 2)
+    private val captions = SubtitleStabilizer(clock = clock, acceptCompletedSentence = false, minTextLength = 2)
     private val cache = object : LinkedHashMap<CacheKey, TranslationReply>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, TranslationReply>?) = size > 96
     }
@@ -34,6 +33,7 @@ internal class CameraTranslationSession(
     private var screenKeys = emptySet<String>()
     private var latestSubtitle: Target? = null
     private var lastSubtitleSeen = 0L
+    private var blankSince: Long? = null
     private var busy = false
     @Volatile private var visible = emptySet<CacheKey>()
     @Volatile private var generation = 0L
@@ -48,6 +48,7 @@ internal class CameraTranslationSession(
         screenKeys = emptySet()
         latestSubtitle = null
         lastSubtitleSeen = 0L
+        blankSince = null
         failed.clear()
         captions.reset()
         render(CameraOutput())
@@ -62,13 +63,20 @@ internal class CameraTranslationSession(
 
     private fun subtitle(text: CameraText?): List<Target> {
         val now = clock()
-        if (text != null && text.key == latestSubtitle?.text?.key) lastSubtitleSeen = now
-        val action = captions.feed(text?.source.orEmpty())
+        if (text == null) {
+            val since = blankSince ?: now.also { blankSince = it }
+            if (now - since < 620L) return targets
+            captions.reset()
+            return emptyList()
+        }
+        blankSince = null
+        if (text.key == latestSubtitle?.text?.key) lastSubtitleSeen = now
+        val action = captions.feed(text.source)
         when (action.kind) {
             StabilizerKind.NONE -> return targets
             StabilizerKind.CLEAR -> return emptyList()
             StabilizerKind.TRANSLATE, StabilizerKind.RESTORE -> {
-                if (text == null || action.text == null) return targets
+                if (action.text == null) return targets
                 val cue = CameraText(action.text, text.box)
                 val prior = latestSubtitle
                 val previous = when {

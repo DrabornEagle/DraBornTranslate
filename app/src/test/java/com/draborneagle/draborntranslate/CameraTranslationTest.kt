@@ -97,6 +97,16 @@ class CameraTranslationTest {
         assertEquals(TextBox(.14, .72, .94, .81), cameraReadingRegion(image, CameraMode.SUBTITLES, overlapping))
     }
 
+    @Test fun `a wider scan recovers soft subtitles above the automatic band`() {
+        val image = TextBox(.1, .0, .9, 1.0)
+        val region = cameraReadingRegion(image, CameraMode.SUBTITLES, null)
+        val wider = cameraReadingRegion(image, CameraMode.SUBTITLES, null, widerSubtitles = true)
+        val lines = listOf(CameraLine("I'll be there in a minute.", TextBox(.25, .51, .75, .55), 0, .58f))
+        assertTrue(cameraText(lines, region, CameraMode.SUBTITLES, softEdges = true).isEmpty())
+        assertEquals(lines.single().text, cameraText(lines, wider, CameraMode.SUBTITLES, softEdges = true).single().source)
+        assertEquals(region, cameraReadingRegion(image, CameraMode.SUBTITLES, region, widerSubtitles = true))
+    }
+
     @Test fun `subtitle strokes remain separate on a bright camera crop`() {
         val luma = ByteArray(32 * 12) { 180.toByte() }
         for (y in 3..8) for (x in 12..15) luma[y * 32 + x] = 209.toByte()
@@ -137,6 +147,20 @@ class CameraTranslationTest {
         time += 640
         camera.read(emptyList())
         assertTrue(screen.showing.isEmpty())
+    }
+
+    @Test fun `a brief OCR miss between two subtitle readings still allows translation`() {
+        var time = 1000L
+        val pending = mutableListOf<Request>()
+        val camera = CameraTranslationSession({ time }, { input, current, done -> pending.add(Request(input, current, done)) }) {}
+        val line = CameraText("Meet me outside.", box)
+        camera.read(listOf(line))
+        time += 140
+        camera.read(emptyList())
+        assertTrue(pending.isEmpty())
+        time += 140
+        camera.read(listOf(line))
+        assertEquals(line.source, pending.single().input.text)
     }
 
     @Test fun `the semantic check protects direction destination question and negation`() {

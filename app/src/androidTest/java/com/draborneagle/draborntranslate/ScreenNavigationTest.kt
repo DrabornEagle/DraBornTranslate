@@ -108,7 +108,9 @@ class ScreenNavigationTest {
         val settings = app.getSharedPreferences("portal_camera", Context.MODE_PRIVATE)
         val oldOrientation = settings.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
         val oldEnglish = settings.getBoolean("showEnglish", false)
-        settings.edit().putInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT).commit()
+        val oldMode = settings.getString("mode", null)
+        settings.edit().putInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT)
+            .putString("mode", "SUBTITLES").commit()
         try {
             ActivityScenario.launch(HomeActivity::class.java).use {
                 waitFor { resumed() is HomeActivity }
@@ -133,16 +135,29 @@ class ScreenNavigationTest {
                     val decor = resumed()?.window?.decorView ?: return@waitFor false
                     val viewer = decor.findChild { it is PreviewView } as? PreviewView ?: return@waitFor false
                     val dock = decor.findChild { it is CameraCaptionDock } ?: return@waitFor false
-                    val modes = decor.findChild { it is TextView && it.text == "Altyazı" } ?: return@waitFor false
+                    val controls = decor.findChild { it is TextView && it.text == "Kontroller" } ?: return@waitFor false
+                    val portrait = decor.findChild { it is TextView && it.text == "Dikey" } ?: return@waitFor false
                     val cameraRect = Rect()
                     val dockRect = Rect()
-                    val modesRect = Rect()
+                    val controlsRect = Rect()
+                    val portraitRect = Rect()
                     viewer.getGlobalVisibleRect(cameraRect) && dock.getGlobalVisibleRect(dockRect) &&
-                        modes.getGlobalVisibleRect(modesRect) && modesRect.left >= cameraRect.right &&
-                        viewer.scaleType == PreviewView.ScaleType.FILL_CENTER && cameraRect.width() > decor.width * .68f &&
-                        dockRect.top >= cameraRect.bottom && dockRect.width() > viewer.width && dockRect.width() > decor.width * .80f
+                        controls.getGlobalVisibleRect(controlsRect) && portrait.getGlobalVisibleRect(portraitRect) &&
+                        controlsRect.right <= portraitRect.left &&
+                        viewer.scaleType == PreviewView.ScaleType.FIT_CENTER && cameraRect.width() > decor.width * .85f &&
+                        dockRect.top >= cameraRect.bottom && dockRect.width() <= minOf(viewer.width, app.dp(560)) &&
+                        dockRect.height() <= app.dp(76)
                 }
                 assertFalse(hasText("Dar açı"))
+                assertFalse(hasText("Ekran metni"))
+                click("Kontroller")
+                waitForAccessible("Ekran metni", "camera-controls")
+                val mode = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow
+                    ?.findAccessibilityNodeInfosByText("Ekran metni")?.firstOrNull { it.isCheckable })
+                assertTrue(mode.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                waitFor { settings.getString("mode", null) == "SCREEN" }
+                instrumentation.waitForIdleSync()
+                assertFalse(hasAccessibleText("Ekran metni"))
                 click("Kamera ayarları")
                 waitForAccessible("İngilizceyi göster", "camera-options")
                 val english = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow
@@ -150,7 +165,6 @@ class ScreenNavigationTest {
                 assertEquals(oldEnglish, english.isChecked)
                 assertTrue(english.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 waitFor { settings.getBoolean("showEnglish", false) != oldEnglish }
-                click("Ekran metni")
                 click("Dikey")
                 waitFor {
                     val activity = resumed() as? PortalCameraActivity
@@ -159,7 +173,8 @@ class ScreenNavigationTest {
                 onMain { resumed()?.finish() }
             }
         } finally {
-            settings.edit().putInt("orientation", oldOrientation).putBoolean("showEnglish", oldEnglish).commit()
+            settings.edit().putInt("orientation", oldOrientation).putBoolean("showEnglish", oldEnglish)
+                .putString("mode", oldMode).commit()
         }
     }
 

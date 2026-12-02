@@ -30,12 +30,13 @@ internal data class CameraMenuOption(
     val icon: Int,
     val accent: Int,
     val checked: Boolean? = null,
+    val enabled: Boolean = true,
     val action: () -> Unit,
 )
 
-internal fun Context.showCameraOptions(anchor: View, options: List<CameraMenuOption>): PopupWindow {
+internal fun Context.showCameraOptions(anchor: View, options: List<CameraMenuOption>, columns: Int = 1): PopupWindow {
     val gap = dp(7)
-    val width = minOf(dp(316), anchor.rootView.width - dp(24))
+    val width = minOf(dp(if (columns == 1) 316 else 354), (anchor.rootView.width - dp(24)).coerceAtLeast(1))
     val popup = PopupWindow(width, -2).apply {
         isFocusable = true
         isOutsideTouchable = true
@@ -44,8 +45,14 @@ internal fun Context.showCameraOptions(anchor: View, options: List<CameraMenuOpt
     }
     val panel = stack().apply {
         setPadding(dp(8), dp(8), dp(8), dp(8))
-        options.forEachIndexed { index, option ->
-            addBelow(cameraMenuRow(option) { popup.dismiss() }, if (index == 0) 0 else 5)
+        options.chunked(columns).forEachIndexed { index, group ->
+            addBelow(row().apply {
+                group.forEachIndexed { column, option ->
+                    addView(cameraMenuRow(option) { popup.dismiss() }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        if (column > 0) marginStart = dp(5)
+                    })
+                }
+            }, if (index == 0) 0 else 5)
         }
     }
     popup.contentView = ScrollView(this).apply {
@@ -64,7 +71,9 @@ private fun Context.cameraMenuRow(option: CameraMenuOption, close: () -> Unit) =
     val surface = mix(Miami.surface, option.accent, if (option.checked == true) .21f else .08f)
     background = RippleDrawable(ColorStateList.valueOf(0x36FFFFFF),
         filled(surface, 14, mix(Miami.edge, option.accent, .23f)), null)
-    isFocusable = true
+    isEnabled = option.enabled
+    isFocusable = option.enabled
+    alpha = if (option.enabled) 1f else .48f
     contentDescription = option.label
     accessibilityDelegate = object : View.AccessibilityDelegate() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {

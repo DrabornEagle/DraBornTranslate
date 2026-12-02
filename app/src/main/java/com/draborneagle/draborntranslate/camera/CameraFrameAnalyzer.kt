@@ -29,6 +29,8 @@ internal class CameraFrameAnalyzer(
     @Volatile var request: CameraFrameRequest? = null
     @Volatile var ocrAfter = 0L
     @Volatile private var sensorToView: Matrix? = null
+    @Volatile private var subtitlePass = 0
+    private var lastRequest: CameraFrameRequest? = null
     private var lastFrame = 0L
 
     override fun getTargetCoordinateSystem() = ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED
@@ -42,14 +44,19 @@ internal class CameraFrameAnalyzer(
         val transform = sensorToView
         val now = SystemClock.elapsedRealtime()
         if (target == null || transform == null || now < ocrAfter || now - lastFrame <
-            (if (target.mode == CameraMode.SUBTITLES) 175L else 280L)) {
+            (if (target.mode == CameraMode.SUBTITLES) 130L else 240L)) {
             image.close()
             return
         }
+        if (target !== lastRequest) {
+            subtitlePass = 0
+            lastRequest = target
+        }
+        val pass = subtitlePass
         lastFrame = now
         var frame: CameraBitmap? = null
         try {
-            frame = image.prepare(target, transform)
+            frame = image.prepare(target, transform, pass)
             if (frame == null) {
                 image.close()
                 return
@@ -59,10 +66,12 @@ internal class CameraFrameAnalyzer(
                 try {
                     if (request !== target || sensorToView !== transform || now < ocrAfter) return@addOnCompleteListener
                     val lines = if (result.isSuccessful) result.result?.cameraLines(submitted.toView, target) else null
-                    read(lines?.let {
-                        CameraFrameReading(submitted.region,
-                            cameraText(it, submitted.region, target.mode, submitted.softEdges), submitted.softEdges)
-                    })
+                    val texts = lines?.let { cameraText(it, submitted.searchRegion, target.mode, submitted.softEdges) }
+                    if (target.mode == CameraMode.SUBTITLES && texts?.isEmpty() == true) {
+                        // Try the original tones and a taller automatic band on subsequent frames.
+                        subtitlePass = (pass + 1) % (if (target.savedRegion == null) 4 else 2)
+                    }
+                    read(texts?.let { CameraFrameReading(submitted.region, it, submitted.softEdges) })
                 } finally {
                     submitted.bitmap.recycle()
                     image.close()
@@ -77,9 +86,15 @@ internal class CameraFrameAnalyzer(
     }
 }
 
-private data class CameraBitmap(val bitmap: Bitmap, val toView: Matrix, val region: TextBox, val softEdges: Boolean)
+private data class CameraBitmap(
+    val bitmap: Bitmap,
+    val toView: Matrix,
+    val region: TextBox,
+    val searchRegion: TextBox,
+    val softEdges: Boolean,
+)
 
-private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix): CameraBitmap? {
+private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix, subtitlePass: Int): CameraBitmap? {
     val toView = Matrix()
     if (!imageInfo.sensorToBufferTransformMatrix.invert(toView)) return null
     toView.postConcat(sensorToView)
@@ -89,9 +104,12 @@ private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix)
     val visible = RectF(cropRect)
     toView.mapRect(visible)
     if (!visible.intersect(0f, 0f, target.width.toFloat(), target.height.toFloat())) return null
-    val region = cameraReadingRegion(visible.normalized(target), target.mode, target.savedRegion)
-    val crop = RectF((region.left * target.width).toFloat(), (region.top * target.height).toFloat(),
-        (region.right * target.width).toFloat(), (region.bottom * target.height).toFloat())
+    val viewport = visible.normalized(target)
+    val region = cameraReadingRegion(viewport, target.mode, target.savedRegion)
+    val search = if (subtitlePass >= 2) cameraReadingRegion(viewport, target.mode, target.savedRegion, widerSubtitles = true)
+        else region
+    val crop = RectF((search.left * target.width).toFloat(), (search.top * target.height).toFloat(),
+        (search.right * target.width).toFloat(), (search.bottom * target.height).toFloat())
     toBuffer.mapRect(crop)
     val pixels = Rect()
     crop.roundOut(pixels)
@@ -102,14 +120,14 @@ private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix)
     val h = pixels.height()
     val luma = copyLuma(pixels)
     val softEdges = cameraHasSoftEdges(luma, w, h)
-    val colors = if (target.mode == CameraMode.SUBTITLES) cameraSubtitlePixels(luma, w, h)
+    val colors = if (target.mode == CameraMode.SUBTITLES && subtitlePass % 2 == 0) cameraSubtitlePixels(luma, w, h)
         else IntArray(luma.size) { cameraGray(luma[it].toInt() and 255) }
     // CameraController follows the sensor for analysis rotation even when the UI is locked.
     val rotation = cameraPreviewRotation(toView)
     val rotate = Matrix().apply { setRotate(rotation.toFloat()) }
     val rotatedBounds = RectF(0f, 0f, w.toFloat(), h.toFloat()).apply { rotate.mapRect(this) }
     val upright = Matrix(rotate).apply { postTranslate(-rotatedBounds.left, -rotatedBounds.top) }
-    val boost = if (target.mode == CameraMode.SUBTITLES) (1200f / rotatedBounds.width()).coerceIn(1f, 1.65f) else 1f
+    val boost = if (target.mode == CameraMode.SUBTITLES) (1440f / rotatedBounds.width()).coerceIn(1f, 1.85f) else 1f
     val base = Bitmap.createBitmap(colors, w, h, Bitmap.Config.ARGB_8888)
     val prepared = try {
         Bitmap.createBitmap(base, 0, 0, w, h, rotate, false)
@@ -134,7 +152,7 @@ private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix)
     }
     bitmapToView.postTranslate(pixels.left.toFloat(), pixels.top.toFloat())
     bitmapToView.postConcat(toView)
-    return CameraBitmap(bitmap, bitmapToView, region, softEdges)
+    return CameraBitmap(bitmap, bitmapToView, region, search, softEdges)
 }
 
 private fun ImageProxy.copyLuma(crop: Rect): ByteArray {
