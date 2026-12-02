@@ -31,6 +31,8 @@ import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.camera.view.PreviewView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -141,12 +143,23 @@ class ScreenNavigationTest {
                     val dock = decor.findChild { it is CameraCaptionDock } ?: return@waitFor false
                     val controls = decor.findChild { it is TextView && it.text == "Kontroller" } ?: return@waitFor false
                     val portrait = decor.findChild { it is TextView && it.text == "Dikey" } ?: return@waitFor false
+                    val artwork = decor.findChild {
+                        it is ImageView && it.scaleType == ImageView.ScaleType.CENTER_CROP
+                    } ?: return@waitFor false
+                    val safe = ViewCompat.getRootWindowInsets(decor)
+                        ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                        ?: return@waitFor false
                     val cameraRect = Rect()
                     val dockRect = Rect()
                     val controlsRect = Rect()
                     val portraitRect = Rect()
+                    val artworkRect = Rect()
+                    val windowRect = Rect()
                     viewer.getGlobalVisibleRect(cameraRect) && dock.getGlobalVisibleRect(dockRect) &&
                         controls.getGlobalVisibleRect(controlsRect) && portrait.getGlobalVisibleRect(portraitRect) &&
+                        artwork.getGlobalVisibleRect(artworkRect) && decor.getGlobalVisibleRect(windowRect) &&
+                        artworkRect == windowRect && controlsRect.top >= windowRect.top + safe.top &&
+                        cameraRect.left >= windowRect.left + safe.left && dockRect.bottom <= windowRect.bottom - safe.bottom &&
                         controlsRect.right <= portraitRect.left && controlsRect.height() <= app.dp(40) &&
                         controls.paddingStart >= app.dp(10) && controls.paddingEnd >= app.dp(10) &&
                         viewer.scaleType == PreviewView.ScaleType.FIT_CENTER && cameraRect.width() > decor.width * .85f &&
