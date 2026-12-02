@@ -5,8 +5,10 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -29,6 +31,11 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
         pathEffect = DashPathEffect(floatArrayOf(context.dp(8).toFloat(), context.dp(4).toFloat()), 0f)
     }
     private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xED0B1020.toInt() }
+    private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(1).toFloat()
+    }
+    private var frameRect: RectF? = null
     private val focusStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = context.dp(2).toFloat()
@@ -43,6 +50,12 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
             if (field == value) return
             field = value
             invalidate()
+        }
+    var viewport: TextBox? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            updateFrame()
         }
     var editing = false
         set(value) {
@@ -69,6 +82,17 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = updateFrame()
+
+    private fun updateFrame() {
+        frameRect = viewport?.pixels()?.takeIf { it.width() > frame.strokeWidth && it.height() > frame.strokeWidth }
+            ?.apply { inset(frame.strokeWidth / 2, frame.strokeWidth / 2) }
+        frame.shader = frameRect?.let {
+            LinearGradient(it.left, it.top, it.right, it.bottom, Miami.pink, Miami.aqua, Shader.TileMode.CLAMP)
+        }
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         (drag ?: region)?.let { bounds ->
@@ -76,6 +100,7 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
             val radius = context.dp(8).toFloat()
             if (editing) {
                 canvas.save()
+                frameRect?.let { canvas.clipRect(it) }
                 canvas.clipOutRect(rect)
                 canvas.drawColor(0x69050713)
                 canvas.restore()
@@ -89,6 +114,7 @@ internal class CameraOverlay(context: Context, private val selected: (TextBox) -
                 canvas.drawCircle(target.x, target.y, context.dp(22).toFloat(), focusStroke)
             }
         }
+        frameRect?.let { canvas.drawRect(it, frame) }
     }
 
     private fun drawTranslation(canvas: Canvas, translation: CameraTranslation) {

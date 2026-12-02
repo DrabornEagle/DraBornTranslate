@@ -11,8 +11,6 @@ import com.draborneagle.draborntranslate.Palette
 import com.draborneagle.draborntranslate.addBelow
 import com.draborneagle.draborntranslate.copy
 import com.draborneagle.draborntranslate.dp
-import com.draborneagle.draborntranslate.filled
-import com.draborneagle.draborntranslate.press
 import com.draborneagle.draborntranslate.row
 import com.draborneagle.draborntranslate.stack
 import kotlin.math.roundToInt
@@ -22,22 +20,28 @@ internal data class CameraCaption(val turkish: String, val english: String)
 internal class CameraCaptionDock(
     context: Context,
     private val landscape: Boolean,
+    private val colors: CameraCaptionColors = CameraCaptionColors(),
     openTranslation: () -> Unit,
     installPack: () -> Unit,
 ) : LinearLayout(context) {
-    private val status = context.copy("", 12, Miami.aqua, true).apply {
+    private val status = context.copy("", 12, Miami.pink, true).apply {
+        includeFontPadding = false
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val expand = context.press("Tam metin", Miami.lavender, openTranslation)
-    private val pack = context.press("Paketi ekle", action = installPack)
+    private val expand = context.cameraAction("Tam metin", Miami.lavender, action = openTranslation)
+    private val pack = context.cameraAction("Paketi ekle", Miami.aqua, action = installPack)
     private val caption = context.copy("", if (landscape) 16 else 19, Palette.white, true).apply {
         breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
         setLineSpacing(context.dp(2).toFloat(), 1f)
+        includeFontPadding = false
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         setOnClickListener { openTranslation() }
     }
-    private val original = context.copy("", 13).apply { breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE }
+    private val original = context.copy("", 13).apply {
+        breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
+        includeFontPadding = false
+    }
     private val reading = ScrollView(context).apply {
         contentDescription = "Türkçe altyazı okuma alanı"
         isVerticalScrollBarEnabled = true
@@ -46,13 +50,15 @@ internal class CameraCaptionDock(
             addBelow(original, 4)
         })
     }
+    private var styledSpeakers = true
 
     init {
         orientation = VERTICAL
         setPadding(context.dp(13), context.dp(4), context.dp(13), context.dp(if (landscape) 4 else 7))
-        background = context.filled(Miami.surface, 16, Miami.edge)
+        background = context.cameraGlass(Miami.pink)
         listOf(pack, expand).forEach { button -> button.setPadding(context.dp(10), 0, context.dp(10), 0) }
-        val toolbarHeight = context.dp(if (landscape) 27 else 36)
+        val toolbarHeight = context.dp(if (landscape) 24 else 36)
+        if (landscape) listOf(pack, expand).forEach { it.textSize = 12f }
         val toolbar = context.row().apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(status, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -72,15 +78,20 @@ internal class CameraCaptionDock(
         super.onMeasure(width, heightMeasureSpec)
     }
 
-    fun render(label: String, next: CameraCaption?, showEnglish: Boolean, packReady: Boolean) {
+    fun render(label: String, next: CameraCaption?, showEnglish: Boolean, packReady: Boolean, colorSpeakers: Boolean = true) {
         if (status.text != label) status.text = label
         val text = next?.turkish.orEmpty()
-        if (caption.text != text) {
-            caption.text = text
-            reading.scrollTo(0, 0)
+        val textChanged = caption.text.toString() != text
+        val styleChanged = styledSpeakers != colorSpeakers
+        if (textChanged || styleChanged) {
+            caption.text = if (colorSpeakers) colors.style(text) else text
+            if (textChanged) reading.scrollTo(0, 0)
         }
         val english = if (showEnglish) next?.english.orEmpty() else ""
-        if (original.text != english) original.text = english
+        if (original.text.toString() != english || styleChanged) {
+            original.text = if (colorSpeakers) colors.style(english) else english
+        }
+        styledSpeakers = colorSpeakers
         original.visibility = if (english.isNotEmpty()) VISIBLE else GONE
         reading.visibility = if (next == null) INVISIBLE else VISIBLE
         expand.visibility = if (next == null) GONE else VISIBLE
@@ -89,4 +100,4 @@ internal class CameraCaptionDock(
 }
 
 internal fun cameraCaptionDockHeight(screenDp: Int, landscape: Boolean): Int =
-    if (landscape) (screenDp * .22f).roundToInt().coerceIn(64, 76) else 123
+    if (landscape) (screenDp * .20f).roundToInt().coerceIn(62, 70) else 123

@@ -6,13 +6,13 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.drawable.RippleDrawable
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.Log
 import android.util.Size
 import android.view.Gravity
@@ -20,7 +20,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -46,16 +45,10 @@ import com.draborneagle.draborntranslate.Palette
 import com.draborneagle.draborntranslate.R
 import com.draborneagle.draborntranslate.actionRow
 import com.draborneagle.draborntranslate.addBelow
-import com.draborneagle.draborntranslate.blend
 import com.draborneagle.draborntranslate.copy
 import com.draborneagle.draborntranslate.dp
-import com.draborneagle.draborntranslate.filled
-import com.draborneagle.draborntranslate.miamiChoice
-import com.draborneagle.draborntranslate.pageRoot
-import com.draborneagle.draborntranslate.press
 import com.draborneagle.draborntranslate.row
 import com.draborneagle.draborntranslate.stack
-import com.draborneagle.draborntranslate.titleBar
 import com.gametranslator.gametranslator_mobile.core.TextBox
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -67,6 +60,7 @@ class PortalCameraActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("portal_camera", MODE_PRIVATE) }
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private val translator by lazy { GameTranslatorEngine(this, GameReadingProfile.GTA_6) }
+    private val captionColors = CameraCaptionColors()
     private val recognizer = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val cameraWorker = Executors.newSingleThreadExecutor()
     private val session by lazy {
@@ -269,6 +263,8 @@ class PortalCameraActivity : ComponentActivity() {
         focusNotice++
         focusStatus = null
         overlay.focus = null
+        overlay.viewport = null
+        overlay.region = null
         previous?.clearImageAnalysisAnalyzer()
         previous?.cameraInfo?.cameraState?.removeObservers(this)
         previous?.tapToFocusState?.removeObservers(this)
@@ -373,7 +369,7 @@ class PortalCameraActivity : ComponentActivity() {
             val wide = angle == CameraAngle.WIDE
             val enabled = streaming && !editing && !changingZoom && (!wide || wideCamera != null)
             val selected = wide == usingWide
-            if (button.isSelected != selected) button.miamiChoice(selected, if (wide) Miami.lavender else Miami.aqua)
+            if (button.isSelected != selected) button.cameraChoice(selected, if (wide) Miami.lavender else Miami.aqua)
             button.isEnabled = enabled
             button.alpha = if (enabled || selected) 1f else .5f
             if (wide) button.contentDescription = if (anglesChecked && wideCamera == null)
@@ -390,6 +386,7 @@ class PortalCameraActivity : ComponentActivity() {
         analysisErrors = 0
         failure = null
         readingRegion = frame.region
+        overlay.viewport = frame.viewport
         overlay.region = readingRegion.takeIf { mode == CameraMode.SUBTITLES }
         if (refocus) {
             refocus = false
@@ -524,51 +521,57 @@ class PortalCameraActivity : ComponentActivity() {
         }
     }
 
-    private fun createScreen() {
-        val header = titleBar("Canlı Kamera Çevirisi", Miami.aqua).apply {
-            if (landscape) {
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                addView(press("Kontroller", Miami.aqua) {}.apply {
-                    val chevron = getDrawable(android.R.drawable.arrow_down_float)?.mutate()?.apply {
-                        setTint(Palette.background)
-                        setBounds(0, 0, dp(12), dp(12))
-                    }
-                    compoundDrawablePadding = dp(4)
-                    setCompoundDrawablesRelative(null, null, chevron, null)
-                    setOnClickListener { openControls(this) }
-                }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(6) })
-            }
-            addView(press(if (landscape) "Dikey" else "Yatay", Miami.lavender) {
-                changeOrientation(if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-            }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(6) })
-            addView(ImageButton(this@PortalCameraActivity).apply {
-                contentDescription = "Kamera ayarları"
-                setImageResource(R.drawable.ic_more_vert)
-                setColorFilter(Miami.lavender)
-                background = RippleDrawable(ColorStateList.valueOf(0x30FFFFFF),
-                    blend(0xFF362757.toInt(), 0xFF17283D.toInt(), 16), null)
-                setOnClickListener { openMenu(this) }
-            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+    private fun createHeader() = row().apply {
+        val height = dp(if (landscape) 40 else 48)
+        val inset = if (landscape) 3 else 4
+        val padding = dp(if (landscape) 5 else 12)
+        setPadding(padding, dp(1), padding, dp(if (landscape) 1 else 4))
+        addView(cameraIcon(R.drawable.ic_arrow_back, "Geri", Miami.coral, inset) { finish() },
+            LinearLayout.LayoutParams(height, height))
+        addView(copy("Canlı Kamera Çevirisi", if (landscape) 16 else 18, Palette.white, true).apply {
+            includeFontPadding = false
+            maxLines = if (landscape) 1 else 2
+            ellipsize = TextUtils.TruncateAt.END
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            marginStart = dp(9)
+            marginEnd = dp(6)
+        })
+        if (landscape) {
+            addView(cameraAction("Kontroller", Miami.aqua, inset) {}.apply {
+                textSize = 13f
+                val chevron = getDrawable(android.R.drawable.arrow_down_float)?.mutate()?.apply {
+                    setTint(Miami.aqua)
+                    setBounds(0, 0, dp(10), dp(10))
+                }
+                compoundDrawablePadding = dp(5)
+                setCompoundDrawablesRelative(null, null, chevron, null)
+                setOnClickListener { openControls(this) }
+            }, LinearLayout.LayoutParams(-2, height).apply { marginEnd = dp(4) })
         }
+        addView(cameraAction(if (landscape) "Dikey" else "Yatay", Miami.pink, inset) {
+            changeOrientation(if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        }.apply { if (landscape) textSize = 13f }, LinearLayout.LayoutParams(-2, height).apply { marginEnd = dp(4) })
+        addView(cameraIcon(R.drawable.ic_more_vert, "Kamera ayarları", Miami.lavender, inset, ::openMenu),
+            LinearLayout.LayoutParams(height, height))
+    }
+
+    private fun createScreen() {
         preview = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FIT_CENTER
-            setBackgroundColor(Miami.surface)
+            setBackgroundColor(Color.TRANSPARENT)
             isClickable = true
             contentDescription = "Odaklamak için kamera görüntüsüne dokun"
         }
-        overlay = CameraOverlay(this, ::saveRegion).apply {
-            region = readingRegion.takeIf { mode == CameraMode.SUBTITLES }
-        }
+        overlay = CameraOverlay(this, ::saveRegion)
         guide = copy("", 15, Palette.white, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(11), dp(16), dp(11))
-            background = filled(0xE60E1425.toInt(), 14)
+            background = cameraGlass(Miami.coral)
         }
         val viewer = FrameLayout(this).apply {
-            background = filled(Miami.surface, 16, Miami.edge)
-            clipToOutline = true
             addView(preview, FrameLayout.LayoutParams(-1, -1))
             addView(this@PortalCameraActivity.overlay, FrameLayout.LayoutParams(-1, -1))
             if (!landscape) {
@@ -582,18 +585,20 @@ class PortalCameraActivity : ComponentActivity() {
                 marginEnd = dp(12)
             })
         }
-        captionDock = CameraCaptionDock(this, landscape, ::showFullTranslation) {
+        captionDock = CameraCaptionDock(this, landscape, captionColors, ::showFullTranslation) {
             startActivity(Intent(this, GamePacksActivity::class.java))
         }
         val body = stack().apply {
             if (landscape) {
                 addView(viewer, LinearLayout.LayoutParams(-1, 0, 1f))
             } else {
-                modeButtons = CameraMode.entries.associateWith { pick -> press(pick.label) { switchMode(pick) } }
-                val camera = press(cameraActionLabel, Miami.aqua, ::toggleCamera).also { cameraButton = it }
-                val area = press(regionActionLabel, Miami.coral) { setEditing(!editing) }.also { regionButton = it }
-                val focus = press("Odakla", Miami.lavender) { focusReadingArea(showFeedback = true) }.also { focusButton = it }
-                val brightness = press("Parlaklık", Miami.pink, ::showExposureOptions)
+                modeButtons = CameraMode.entries.associateWith { pick ->
+                    cameraAction(pick.label, if (pick == CameraMode.SUBTITLES) Miami.aqua else Miami.lavender) { switchMode(pick) }
+                }
+                val camera = cameraAction(cameraActionLabel, Miami.aqua, action = ::toggleCamera).also { cameraButton = it }
+                val area = cameraAction(regionActionLabel, Miami.coral) { setEditing(!editing) }.also { regionButton = it }
+                val focus = cameraAction("Odakla", Miami.lavender) { focusReadingArea(showFeedback = true) }.also { focusButton = it }
+                val brightness = cameraAction("Parlaklık", Miami.pink, action = ::showExposureOptions)
                 addView(actionRow(modeButtons.getValue(CameraMode.SUBTITLES), modeButtons.getValue(CameraMode.SCREEN)))
                 addView(viewer, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
                 addBelow(actionRow(camera, area), 8)
@@ -602,15 +607,15 @@ class PortalCameraActivity : ComponentActivity() {
             val dockHeight = cameraCaptionDockHeight(resources.configuration.screenHeightDp, landscape)
             addView(captionDock, LinearLayout.LayoutParams(if (landscape) -2 else -1, dp(dockHeight)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(if (landscape) 5 else 8)
+                topMargin = dp(if (landscape) 3 else 8)
             })
         }
-        pageRoot(stack().apply {
-            addView(header)
-            val side = dp(if (landscape) 8 else 12)
-            body.setPadding(side, 0, side, dp(if (landscape) 5 else 10))
+        cameraPage(stack().apply {
+            addView(createHeader())
+            val side = dp(if (landscape) 5 else 12)
+            body.setPadding(side, 0, side, dp(if (landscape) 3 else 10))
             addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-        }, Miami.aqua, Miami.night)
+        })
         preview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateFrameRequest() }
         preview.previewStreamState.observe(this) { state ->
             val active = state == PreviewView.StreamState.STREAMING && controller != null
@@ -621,20 +626,25 @@ class PortalCameraActivity : ComponentActivity() {
                 refocus = true
                 applyExposure()
                 resolveCameraAngles()
-            } else if (wasStreaming && !active) session.reset(mode)
+            } else if (wasStreaming && !active) {
+                overlay.viewport = null
+                overlay.region = null
+                session.reset(mode)
+            }
             showOutput()
         }
         paintModes()
     }
 
     private fun createAngleControls() = row().apply {
-        background = filled(0xDB11162B.toInt(), 17, Miami.edge)
+        background = cameraGlass(Miami.aqua)
         setPadding(dp(4), dp(4), dp(4), dp(4))
         angleButtons = CameraAngle.entries.associateWith { angle ->
-            press(angle.label) { selectAngle(angle) }.apply {
+            val accent = if (angle == CameraAngle.NARROW) Miami.aqua else Miami.lavender
+            cameraAction(angle.label, accent) { selectAngle(angle) }.apply {
                 textSize = 13f
                 setPadding(dp(9), 0, dp(9), 0)
-                miamiChoice(angle == CameraAngle.NARROW, if (angle == CameraAngle.NARROW) Miami.aqua else Miami.lavender)
+                cameraChoice(angle == CameraAngle.NARROW, accent)
             }.also { button ->
                 addView(button, LinearLayout.LayoutParams(-2, -2).apply {
                     if (angle == CameraAngle.WIDE) marginStart = dp(4)
@@ -663,7 +673,7 @@ class PortalCameraActivity : ComponentActivity() {
             mode == CameraMode.SUBTITLES -> "Altyazı aranıyor"
             else -> "Oyun metni aranıyor"
         }
-        captionDock.render(nextStatus, shown, showEnglish, packReady)
+        captionDock.render(nextStatus, shown, showEnglish, packReady, colorSpeakers = mode == CameraMode.SUBTITLES)
         overlay.translations = if (mode == CameraMode.SCREEN) output.showing else emptyList()
         val guidance = when {
             editing -> "Okumak istediğin alanı sürükleyerek çiz."
@@ -685,7 +695,8 @@ class PortalCameraActivity : ComponentActivity() {
         val text = lines.joinToString("\n\n") {
             if (showEnglish) "${it.turkish}\n${it.english}" else it.turkish
         }
-        AlertDialog.Builder(this).setTitle(mode.label).setMessage(text).setPositiveButton("Kapat", null).show()
+        val message = if (mode == CameraMode.SUBTITLES) captionColors.style(text) else text
+        AlertDialog.Builder(this).setTitle(mode.label).setMessage(message).setPositiveButton("Kapat", null).show()
     }
 
     private fun switchMode(next: CameraMode) {
@@ -702,13 +713,13 @@ class PortalCameraActivity : ComponentActivity() {
     }
 
     private fun paintModes() = modeButtons.forEach { (pick, button) ->
-        button.miamiChoice(pick == mode, if (pick == CameraMode.SUBTITLES) Miami.aqua else Miami.lavender)
+        button.cameraChoice(pick == mode, if (pick == CameraMode.SUBTITLES) Miami.aqua else Miami.lavender)
     }
 
     private fun setEditing(value: Boolean) {
         editing = value
         overlay.editing = value
-        overlay.region = readingRegion.takeIf { value || mode == CameraMode.SUBTITLES }
+        overlay.region = readingRegion.takeIf { value || streaming && mode == CameraMode.SUBTITLES }
         updateFrameRequest()
         session.reset(mode)
     }

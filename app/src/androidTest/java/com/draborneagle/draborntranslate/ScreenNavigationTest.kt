@@ -14,9 +14,12 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -35,6 +38,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.draborneagle.draborntranslate.camera.PortalCameraActivity
 import com.draborneagle.draborntranslate.camera.CameraCaption
+import com.draborneagle.draborntranslate.camera.CameraCaptionColors
 import com.draborneagle.draborntranslate.camera.CameraCaptionDock
 import com.draborneagle.draborntranslate.camera.cameraCaptionDockHeight
 import com.draborneagle.draborntranslate.camera.cameraPreviewRotation
@@ -143,11 +147,14 @@ class ScreenNavigationTest {
                     val portraitRect = Rect()
                     viewer.getGlobalVisibleRect(cameraRect) && dock.getGlobalVisibleRect(dockRect) &&
                         controls.getGlobalVisibleRect(controlsRect) && portrait.getGlobalVisibleRect(portraitRect) &&
-                        controlsRect.right <= portraitRect.left &&
+                        controlsRect.right <= portraitRect.left && controlsRect.height() <= app.dp(40) &&
                         viewer.scaleType == PreviewView.ScaleType.FIT_CENTER && cameraRect.width() > decor.width * .85f &&
+                        (viewer.background as? ColorDrawable)?.color == Color.TRANSPARENT &&
+                        (viewer.parent as View).background == null &&
                         dockRect.top >= cameraRect.bottom && dockRect.width() <= minOf(viewer.width, app.dp(560)) &&
-                        dockRect.height() <= app.dp(76)
+                        dockRect.height() <= app.dp(70)
                 }
+                screenshot("camera-miami-landscape")
                 assertFalse(hasText("Dar açı"))
                 assertFalse(hasText("Ekran metni"))
                 click("Kontroller")
@@ -175,6 +182,37 @@ class ScreenNavigationTest {
         } finally {
             settings.edit().putInt("orientation", oldOrientation).putBoolean("showEnglish", oldEnglish)
                 .putString("mode", oldMode).commit()
+        }
+    }
+
+    @Test
+    fun cameraSubtitleColorsStayWithTheSpeakerAndOnlyCoverNames() {
+        val colors = CameraCaptionColors()
+        fun speakerColor(prefix: String): Int {
+            val text = colors.style("$prefix: Buradayım.") as Spanned
+            val span = text.getSpans(0, text.length, ForegroundColorSpan::class.java).single()
+            assertEquals(0, text.getSpanStart(span))
+            assertEquals(prefix.length, text.getSpanEnd(span))
+            return span.foregroundColor
+        }
+        val names = listOf("Jason", "Lucia", "Cal", "Brian", "Raul", "Eddie Acosta", "Freddie")
+        assertEquals(names.size, names.map(::speakerColor).distinct().size)
+        assertEquals(speakerColor("Jason"), speakerColor("JASON DUVAL"))
+        assertEquals(speakerColor("Lucia"), speakerColor("Lucía Caminos"))
+        assertEquals(speakerColor("Polis"), speakerColor("Cop"))
+        val sentence = "Jason ile Lucia saat 19:30’da buluştu."
+        assertEquals(sentence, colors.style(sentence))
+
+        onMain {
+            val dock = CameraCaptionDock(app, landscape = true, openTranslation = {}, installPack = {})
+            val reply = CameraCaption("Jason: Buradayım.", "Jason Duval: I'm here.")
+            dock.render("Son altyazı", reply, showEnglish = true, packReady = true)
+            for (line in listOf(reply.turkish, reply.english)) {
+                val view = dock.findChild { it is TextView && it.text.toString() == line } as TextView
+                val styled = view.text as Spanned
+                assertEquals(speakerColor("Jason"),
+                    styled.getSpans(0, styled.length, ForegroundColorSpan::class.java).single().foregroundColor)
+            }
         }
     }
 

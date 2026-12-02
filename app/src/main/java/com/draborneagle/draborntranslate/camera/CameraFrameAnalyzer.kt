@@ -19,7 +19,12 @@ import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 internal data class CameraFrameRequest(val width: Int, val height: Int, val mode: CameraMode, val savedRegion: TextBox?)
-internal data class CameraFrameReading(val region: TextBox, val text: List<CameraText>, val softEdges: Boolean)
+internal data class CameraFrameReading(
+    val region: TextBox,
+    val viewport: TextBox,
+    val text: List<CameraText>,
+    val softEdges: Boolean,
+)
 
 internal class CameraFrameAnalyzer(
     private val recognizer: TextRecognizer,
@@ -71,7 +76,7 @@ internal class CameraFrameAnalyzer(
                         // Try the original tones and a taller automatic band on subsequent frames.
                         subtitlePass = (pass + 1) % (if (target.savedRegion == null) 4 else 2)
                     }
-                    read(texts?.let { CameraFrameReading(submitted.region, it, submitted.softEdges) })
+                    read(texts?.let { CameraFrameReading(submitted.region, submitted.viewport, it, submitted.softEdges) })
                 } finally {
                     submitted.bitmap.recycle()
                     image.close()
@@ -90,6 +95,7 @@ private data class CameraBitmap(
     val bitmap: Bitmap,
     val toView: Matrix,
     val region: TextBox,
+    val viewport: TextBox,
     val searchRegion: TextBox,
     val softEdges: Boolean,
 )
@@ -152,7 +158,7 @@ private fun ImageProxy.prepare(target: CameraFrameRequest, sensorToView: Matrix,
     }
     bitmapToView.postTranslate(pixels.left.toFloat(), pixels.top.toFloat())
     bitmapToView.postConcat(toView)
-    return CameraBitmap(bitmap, bitmapToView, region, search, softEdges)
+    return CameraBitmap(bitmap, bitmapToView, region, viewport, search, softEdges)
 }
 
 private fun ImageProxy.copyLuma(crop: Rect): ByteArray {

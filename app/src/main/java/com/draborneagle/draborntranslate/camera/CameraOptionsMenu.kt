@@ -16,7 +16,6 @@ import android.widget.ScrollView
 import com.draborneagle.draborntranslate.Miami
 import com.draborneagle.draborntranslate.Palette
 import com.draborneagle.draborntranslate.addBelow
-import com.draborneagle.draborntranslate.blend
 import com.draborneagle.draborntranslate.copy
 import com.draborneagle.draborntranslate.dp
 import com.draborneagle.draborntranslate.filled
@@ -41,7 +40,7 @@ internal fun Context.showCameraOptions(anchor: View, options: List<CameraMenuOpt
         isFocusable = true
         isOutsideTouchable = true
         elevation = dp(18).toFloat()
-        setBackgroundDrawable(blend(0xFF242444.toInt(), 0xFF111B2B.toInt(), 20))
+        setBackgroundDrawable(cameraGlass(Miami.coral, 20))
     }
     val panel = stack().apply {
         setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -68,9 +67,10 @@ internal fun Context.showCameraOptions(anchor: View, options: List<CameraMenuOpt
 private fun Context.cameraMenuRow(option: CameraMenuOption, close: () -> Unit) = row().apply {
     minimumHeight = dp(50)
     setPadding(dp(8), dp(6), dp(10), dp(6))
-    val surface = mix(Miami.surface, option.accent, if (option.checked == true) .21f else .08f)
+    val base = 0xFF281827.toInt()
+    val surface = mix(base, option.accent, if (option.checked == true) .25f else .10f)
     background = RippleDrawable(ColorStateList.valueOf(0x36FFFFFF),
-        filled(surface, 14, mix(Miami.edge, option.accent, .23f)), null)
+        filled(surface, 14, mix(Miami.edge, option.accent, .37f)), null)
     isEnabled = option.enabled
     isFocusable = option.enabled
     alpha = if (option.enabled) 1f else .48f
@@ -84,7 +84,7 @@ private fun Context.cameraMenuRow(option: CameraMenuOption, close: () -> Unit) =
         }
     }
     addView(FrameLayout(context).apply {
-        background = filled(mix(Miami.surface, option.accent, .25f), 10)
+        background = filled(mix(base, option.accent, .29f), 11)
         addView(glyph(option.icon, option.accent), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
     }, LinearLayout.LayoutParams(dp(34), dp(34)))
     addView(copy(option.label, 14, Palette.white, true).apply {
