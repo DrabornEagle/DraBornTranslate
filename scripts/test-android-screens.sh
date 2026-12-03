@@ -15,8 +15,8 @@ grep -Eq '^OK \([1-9][0-9]* tests?\)' screen-tests/tests.log
 if [[ $# -gt 0 ]]; then
     adb install -r -t "$1"
     test_class=com.draborneagle.draborntranslate.ScreenNavigationTest
-    methods="$test_class#releasedMissionSearchAndReader,$test_class#cameraTranslationOpensFromHomeAndOffersBothReadingModes,$test_class#liveAudioDashboardOpensFromHomeAndShowsLatencyDiagnostics"
+    methods="$test_class#releasedMissionSearchAndReader,$test_class#cameraTranslationOpensFromHomeAndOffersBothReadingModes,$test_class#cameraSceneTimingArchivePlaysVehicleLinesAfterTheCameraStopsSeeingText,$test_class#liveAudioDashboardOpensFromHomeAndShowsLatencyDiagnostics"
     adb shell am instrument -w -e releasedMissionParity true -e class "$methods" \
         com.draborneagle.draborntranslate.v5.test/androidx.test.runner.AndroidJUnitRunner | tee screen-tests/released-tests.log
-    grep -Fx 'OK (3 tests)' screen-tests/released-tests.log
+    grep -Fx 'OK (4 tests)' screen-tests/released-tests.log
 fi

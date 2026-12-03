@@ -22,6 +22,7 @@ internal class CameraCaptionDock(
     private val landscape: Boolean,
     private val colors: CameraCaptionColors = CameraCaptionColors(),
     openTranslation: () -> Unit,
+    stopScene: (() -> Unit)? = null,
     installPack: () -> Unit,
 ) : LinearLayout(context) {
     private val status = context.copy("", 12, Miami.pink, true).apply {
@@ -31,6 +32,7 @@ internal class CameraCaptionDock(
     }
     private val expand = context.cameraAction("Tam metin", Miami.lavender, action = openTranslation)
     private val pack = context.cameraAction("Paketi ekle", Miami.aqua, action = installPack)
+    private val stop = stopScene?.let { context.cameraAction("Takibi durdur", Miami.coral, action = it) }
     private val caption = context.copy("", if (landscape) 16 else 19, Palette.white, true).apply {
         breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
         setLineSpacing(context.dp(2).toFloat(), 1f)
@@ -56,14 +58,16 @@ internal class CameraCaptionDock(
         orientation = VERTICAL
         setPadding(context.dp(13), context.dp(4), context.dp(13), context.dp(if (landscape) 4 else 7))
         background = context.cameraGlass(Miami.pink)
-        listOf(pack, expand).forEach { button -> button.setPadding(context.dp(10), 0, context.dp(10), 0) }
+        val actions = listOfNotNull(pack, stop, expand)
+        actions.forEach { button -> button.setPadding(context.dp(8), 0, context.dp(8), 0) }
         val toolbarHeight = context.dp(if (landscape) 24 else 36)
-        if (landscape) listOf(pack, expand).forEach { it.textSize = 12f }
+        if (landscape) actions.forEach { it.textSize = 12f }
         val toolbar = context.row().apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(status, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(pack, LayoutParams(LayoutParams.WRAP_CONTENT, toolbarHeight).apply { marginStart = context.dp(6) })
-            addView(expand, LayoutParams(LayoutParams.WRAP_CONTENT, toolbarHeight).apply { marginStart = context.dp(6) })
+            actions.forEach { button ->
+                addView(button, LayoutParams(LayoutParams.WRAP_CONTENT, toolbarHeight).apply { marginStart = context.dp(6) })
+            }
         }
         addView(toolbar, LayoutParams(LayoutParams.MATCH_PARENT, toolbarHeight))
         addView(reading, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
@@ -78,7 +82,14 @@ internal class CameraCaptionDock(
         super.onMeasure(width, heightMeasureSpec)
     }
 
-    fun render(label: String, next: CameraCaption?, showEnglish: Boolean, packReady: Boolean, colorSpeakers: Boolean = true) {
+    fun render(
+        label: String,
+        next: CameraCaption?,
+        showEnglish: Boolean,
+        packReady: Boolean,
+        colorSpeakers: Boolean = true,
+        followingScene: Boolean = false,
+    ) {
         if (status.text != label) status.text = label
         val text = next?.turkish.orEmpty()
         val textChanged = caption.text.toString() != text
@@ -95,7 +106,8 @@ internal class CameraCaptionDock(
         original.visibility = if (english.isNotEmpty()) VISIBLE else GONE
         reading.visibility = if (next == null) INVISIBLE else VISIBLE
         expand.visibility = if (next == null) GONE else VISIBLE
-        pack.visibility = if (packReady) GONE else VISIBLE
+        pack.visibility = if (packReady || followingScene) GONE else VISIBLE
+        stop?.visibility = if (followingScene) VISIBLE else GONE
     }
 }
 

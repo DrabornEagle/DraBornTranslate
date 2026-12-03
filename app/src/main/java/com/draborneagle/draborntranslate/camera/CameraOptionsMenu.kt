@@ -33,7 +33,12 @@ internal data class CameraMenuOption(
     val action: () -> Unit,
 )
 
-internal fun Context.showCameraOptions(anchor: View, options: List<CameraMenuOption>, columns: Int = 1): PopupWindow {
+internal fun Context.showCameraOptions(
+    anchor: View,
+    options: List<CameraMenuOption>,
+    columns: Int = 1,
+    align: Int = Gravity.END,
+): PopupWindow {
     val gap = dp(7)
     val width = minOf(dp(if (columns == 1) 316 else 354), (anchor.rootView.width - dp(24)).coerceAtLeast(1))
     val popup = PopupWindow(width, -2).apply {
@@ -60,7 +65,7 @@ internal fun Context.showCameraOptions(anchor: View, options: List<CameraMenuOpt
     panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
     popup.height = minOf(panel.measuredHeight, popup.getMaxAvailableHeight(anchor, gap))
-    popup.showAsDropDown(anchor, 0, gap, Gravity.END)
+    popup.showAsDropDown(anchor, 0, gap, align)
     return popup
 }
 

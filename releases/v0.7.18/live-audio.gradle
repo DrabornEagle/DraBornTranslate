@@ -141,6 +141,7 @@ def prepare = tasks.register('prepareLiveAudioRuntime') {
                 def path = entry.name
                 if (entry.isDirectory() || !(path.startsWith('assets/capture-asr/') ||
                     path.startsWith('assets/gta-character-portraits/') || baselineAssets.any { path == 'assets/' + it } ||
+                    path.startsWith('assets/gta-6-personal-conversations-') && path.endsWith('.zip') ||
                     (!index.isFile() && path == 'assets/live-audio/gta-spoken-index.bin.gz') ||
                     path == 'lib/arm64-v8a/libdraborn_whisper.so')) return
                 def target = new File(destination, path.startsWith('lib/') ? 'jni/' + path.substring(4) : path)

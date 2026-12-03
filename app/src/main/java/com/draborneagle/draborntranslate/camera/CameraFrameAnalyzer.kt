@@ -24,6 +24,7 @@ internal data class CameraFrameReading(
     val viewport: TextBox,
     val text: List<CameraText>,
     val softEdges: Boolean,
+    val observedAt: Long,
 )
 
 internal class CameraFrameAnalyzer(
@@ -76,7 +77,7 @@ internal class CameraFrameAnalyzer(
                         // Try the original tones and a taller automatic band on subsequent frames.
                         subtitlePass = (pass + 1) % (if (target.savedRegion == null) 4 else 2)
                     }
-                    read(texts?.let { CameraFrameReading(submitted.region, submitted.viewport, it, submitted.softEdges) })
+                    read(texts?.let { CameraFrameReading(submitted.region, submitted.viewport, it, submitted.softEdges, now) })
                 } finally {
                     submitted.bitmap.recycle()
                     image.close()

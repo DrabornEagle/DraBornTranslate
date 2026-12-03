@@ -10,6 +10,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
@@ -23,6 +25,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -63,6 +66,8 @@ class PortalCameraActivity : ComponentActivity() {
     private val captionColors = CameraCaptionColors()
     private val recognizer = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val cameraWorker = Executors.newSingleThreadExecutor()
+    private val sceneHandler = Handler(Looper.getMainLooper())
+    private val sceneTick = Runnable { updateSceneFrame() }
     private val session by lazy {
         CameraTranslationSession(SystemClock::elapsedRealtime, translator::translateCamera) { frame ->
             output = frame
@@ -100,6 +105,13 @@ class PortalCameraActivity : ComponentActivity() {
     private var packReady = false
     private var output = CameraOutput()
     private var lastSubtitle: CameraCaption? = null
+    private var detectScenes = false
+    private var estimateScenes = false
+    private var loadingScenes = false
+    private var sceneLoad = 0
+    private var sceneIndex: CameraSceneIndex? = null
+    private var scenePlayback: CameraScenePlayback? = null
+    private var sceneFrame: CameraSceneFrame? = null
     private var refocus = false
     private var softFrames = 0
     private var analysisErrors = 0
@@ -114,6 +126,9 @@ class PortalCameraActivity : ComponentActivity() {
         if (granted && resumed) startCamera()
         showOutput()
     }
+    private val selectTimings = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) loadScenes(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,6 +137,8 @@ class PortalCameraActivity : ComponentActivity() {
         region = savedRegion()
         readingRegion = region ?: mode.defaultRegion
         showEnglish = preferences.getBoolean("showEnglish", false)
+        detectScenes = preferences.getBoolean("detectScenes", false)
+        estimateScenes = preferences.getBoolean("estimateScenes", false)
         if (savedInstanceState?.getBoolean("wideAngle") == true) preferredAngle = CameraAngle.WIDE
         if (mode == CameraMode.SUBTITLES) {
             savedInstanceState?.getString("lastSubtitle")?.let {
@@ -149,6 +166,7 @@ class PortalCameraActivity : ComponentActivity() {
         val installed = ImportedGamePack.hasGta(this)
         if (installed != packReady) session.refreshPack()
         packReady = installed
+        prepareScenes()
         if (wanted && hasCameraPermission()) startCamera()
         showOutput()
     }
@@ -162,6 +180,7 @@ class PortalCameraActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        sceneHandler.removeCallbacks(sceneTick)
         cameraWorker.shutdown()
         if (recognizer.isInitialized()) recognizer.value.close()
         translator.close()
@@ -249,6 +268,7 @@ class PortalCameraActivity : ComponentActivity() {
 
     private fun stopCamera() {
         streaming = false
+        stopScenePlayback(allowSameScene = true)
         val previous = controller
         controller = null
         usingWideLens = false
@@ -369,9 +389,9 @@ class PortalCameraActivity : ComponentActivity() {
             val wide = angle == CameraAngle.WIDE
             val enabled = streaming && !editing && !changingZoom && (!wide || wideCamera != null)
             val selected = wide == usingWide
-            if (button.isSelected != selected) button.cameraChoice(selected, if (wide) Miami.lavender else Miami.aqua)
+            if (button.isSelected != selected) button.cameraLensChoice(selected, angle)
             button.isEnabled = enabled
-            button.alpha = if (enabled || selected) 1f else .5f
+            button.alpha = if (enabled || selected) 1f else .66f
             if (wide) button.contentDescription = if (anglesChecked && wideCamera == null)
                 "Geniş açı kamerasına erişilemiyor" else angle.label
         }
@@ -398,7 +418,81 @@ class PortalCameraActivity : ComponentActivity() {
             focusReadingArea(showFeedback = false, retry = true)
             softFrames = 0
         }
-        session.read(frame.text)
+        if (detectScenes && mode == CameraMode.SUBTITLES &&
+            scenePlayback?.observe(frame.text.firstOrNull()?.source, frame.observedAt) == true) {
+            updateSceneFrame()
+        }
+        if (sceneFrame == null) session.read(frame.text)
+    }
+
+    private fun prepareScenes() {
+        if (!resumed || !detectScenes || mode != CameraMode.SUBTITLES || sceneIndex != null || loadingScenes) return
+        loadScenes()
+    }
+
+    private fun loadScenes(timings: Uri? = null) {
+        val load = ++sceneLoad
+        loadingScenes = true
+        val app = applicationContext
+        showOutput()
+        cameraWorker.execute {
+            val result = runCatching {
+                if (timings == null) CameraSceneArchive.load(app) else CameraSceneArchive.install(app, timings)
+            }.onFailure { Log.w("PortalCamera", "Sahne arşivi okunamadı", it) }
+            mainExecutor.execute render@{
+                if (isDestroyed || isFinishing || load != sceneLoad) return@render
+                loadingScenes = false
+                result.onSuccess { index ->
+                    stopScenePlayback(allowSameScene = true)
+                    sceneIndex = index
+                    scenePlayback = index.takeUnless { it.isEmpty }?.let { CameraScenePlayback(it, estimateScenes) }
+                }
+                if (timings != null) {
+                    val feedback = if (result.isSuccess) "Sahne zaman paketi yüklendi."
+                        else "Paket yüklenemedi. ZIP dosyasındaki replikleri ve zaman kodlarını kontrol et."
+                    Toast.makeText(this, feedback, Toast.LENGTH_LONG).show()
+                }
+                showOutput()
+            }
+        }
+    }
+
+    private fun updateSceneFrame() {
+        sceneHandler.removeCallbacks(sceneTick)
+        val old = sceneFrame
+        sceneFrame = scenePlayback?.frame(SystemClock.elapsedRealtime())
+        if ((old == null) != (sceneFrame == null)) {
+            lastSubtitle = null
+            session.reset(mode)
+        } else if (old?.caption != sceneFrame?.caption || old?.scene !== sceneFrame?.scene) {
+            showOutput()
+        }
+        sceneFrame?.let { frame ->
+            sceneHandler.postDelayed(sceneTick, (frame.nextAt - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+        }
+    }
+
+    private fun stopScenePlayback(allowSameScene: Boolean = false) {
+        scenePlayback?.stop(suppressCurrent = !allowSameScene)
+        updateSceneFrame()
+    }
+
+    private fun toggleSceneDetection() {
+        detectScenes = !detectScenes
+        preferences.edit().putBoolean("detectScenes", detectScenes).apply()
+        if (detectScenes) {
+            switchMode(CameraMode.SUBTITLES)
+            prepareScenes()
+        } else stopScenePlayback(allowSameScene = true)
+        showOutput()
+    }
+
+    private fun toggleSceneEstimates() {
+        estimateScenes = !estimateScenes
+        preferences.edit().putBoolean("estimateScenes", estimateScenes).apply()
+        stopScenePlayback(allowSameScene = true)
+        scenePlayback = sceneIndex?.takeUnless { it.isEmpty }?.let { CameraScenePlayback(it, estimateScenes) }
+        showOutput()
     }
 
     private fun setCameraOrientation(value: Int) {
@@ -528,6 +622,11 @@ class PortalCameraActivity : ComponentActivity() {
         setPadding(padding, dp(1), padding, dp(if (landscape) 1 else 4))
         addView(cameraIcon(R.drawable.ic_arrow_back, "Geri", Miami.coral, inset) { finish() },
             LinearLayout.LayoutParams(height, height))
+        if (landscape) {
+            addView(createLandscapeControls(inset), LinearLayout.LayoutParams(-2, height).apply {
+                marginStart = dp(4)
+            })
+        }
         addView(copy("Canlı Kamera Çevirisi", if (landscape) 16 else 18, Palette.white, true).apply {
             includeFontPadding = false
             maxLines = if (landscape) 1 else 2
@@ -537,18 +636,6 @@ class PortalCameraActivity : ComponentActivity() {
             marginStart = dp(9)
             marginEnd = dp(6)
         })
-        if (landscape) {
-            addView(cameraAction("Kontroller", Miami.aqua, inset) {}.apply {
-                compactHeaderAction()
-                val chevron = getDrawable(android.R.drawable.arrow_down_float)?.mutate()?.apply {
-                    setTint(Miami.aqua)
-                    setBounds(0, 0, dp(10), dp(10))
-                }
-                compoundDrawablePadding = dp(5)
-                setCompoundDrawablesRelative(null, null, chevron, null)
-                setOnClickListener { openControls(this) }
-            }, LinearLayout.LayoutParams(-2, height).apply { marginEnd = dp(4) })
-        }
         addView(cameraAction(if (landscape) "Dikey" else "Yatay", Miami.pink, inset) {
             changeOrientation(if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
@@ -556,6 +643,48 @@ class PortalCameraActivity : ComponentActivity() {
         addView(cameraIcon(R.drawable.ic_more_vert, "Kamera ayarları", Miami.lavender, inset, ::openMenu),
             LinearLayout.LayoutParams(height, height))
     }
+
+    private fun createLandscapeControls(inset: Int) = row().apply {
+        val labelsFit = resources.configuration.screenWidthDp >= 660 && resources.configuration.fontScale < 1.25f
+        addView(cameraAction("Kontroller", Miami.aqua, inset) {}.apply {
+            compactHeaderAction()
+            val chevron = getDrawable(android.R.drawable.arrow_down_float)?.mutate()?.apply {
+                setTint(Miami.aqua)
+                setBounds(0, 0, dp(10), dp(10))
+            }
+            compoundDrawablePadding = dp(5)
+            setCompoundDrawablesRelative(null, null, chevron, null)
+            setOnClickListener { openControls(this) }
+        }, LinearLayout.LayoutParams(-2, -1))
+        val focus = landscapeShortcut("Odakla", R.drawable.ic_camera_translate, Miami.lavender, labelsFit, inset) {
+            focusReadingArea(showFeedback = true)
+        }.also { focusButton = it }
+        val area = landscapeShortcut(regionActionLabel, R.drawable.ic_focus_region, Miami.coral, labelsFit, inset) {
+            setEditing(!editing)
+        }.also { regionButton = it }
+        val brightness = landscapeShortcut("Parlaklık", android.R.drawable.ic_menu_day, Miami.pink, labelsFit, inset,
+            ::showExposureOptions)
+        listOf(focus, area, brightness).forEach { button ->
+            addView(button, LinearLayout.LayoutParams(if (labelsFit) -2 else dp(42), -1).apply { marginStart = dp(4) })
+        }
+    }
+
+    private fun landscapeShortcut(label: String, icon: Int, accent: Int, withLabel: Boolean, inset: Int, action: () -> Unit) =
+        cameraAction(if (withLabel) label else "", accent, inset, action).apply {
+            compactHeaderAction()
+            val padding = dp(if (withLabel) 8 else 13)
+            setPaddingRelative(padding, 0, padding, 0)
+            isSingleLine = true
+            gravity = Gravity.CENTER
+            contentDescription = label
+            tooltipText = label
+            val glyph = getDrawable(icon)?.mutate()?.apply {
+                setTint(accent)
+                setBounds(0, 0, dp(16), dp(16))
+            }
+            compoundDrawablePadding = if (withLabel) dp(5) else 0
+            setCompoundDrawablesRelative(glyph, null, null, null)
+        }
 
     private fun Button.compactHeaderAction() {
         textSize = 13f
@@ -591,7 +720,7 @@ class PortalCameraActivity : ComponentActivity() {
                 marginEnd = dp(12)
             })
         }
-        captionDock = CameraCaptionDock(this, landscape, captionColors, ::showFullTranslation) {
+        captionDock = CameraCaptionDock(this, landscape, captionColors, ::showFullTranslation, { stopScenePlayback() }) {
             startActivity(Intent(this, GamePacksActivity::class.java))
         }
         val body = stack().apply {
@@ -643,16 +772,21 @@ class PortalCameraActivity : ComponentActivity() {
     }
 
     private fun createAngleControls() = row().apply {
-        background = cameraGlass(Miami.aqua)
-        setPadding(dp(4), dp(4), dp(4), dp(4))
+        background = cameraGlass(Miami.aqua, 24)
+        setPadding(dp(4), 0, dp(4), 0)
         angleButtons = CameraAngle.entries.associateWith { angle ->
-            val accent = if (angle == CameraAngle.NARROW) Miami.aqua else Miami.lavender
+            val accent = if (angle == CameraAngle.NARROW) Miami.aqua else Miami.pink
             cameraAction(angle.label, accent) { selectAngle(angle) }.apply {
-                textSize = 13f
-                setPadding(dp(9), 0, dp(9), 0)
-                cameraChoice(angle == CameraAngle.NARROW, accent)
+                textSize = 12f
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                isSingleLine = true
+                setPadding(dp(11), 0, dp(11), 0)
+                cameraLensChoice(angle == CameraAngle.NARROW, angle)
             }.also { button ->
-                addView(button, LinearLayout.LayoutParams(-2, -2).apply {
+                addView(button, LinearLayout.LayoutParams(-2, dp(44)).apply {
                     if (angle == CameraAngle.WIDE) marginStart = dp(4)
                 })
             }
@@ -660,26 +794,37 @@ class PortalCameraActivity : ComponentActivity() {
     }.also { angleControls = it }
 
     private fun showOutput() {
+        val scene = sceneFrame
+        val detected = scenePlayback?.sceneAt(SystemClock.elapsedRealtime())
         val first = output.showing.firstOrNull()
         val current = first?.let { CameraCaption(it.turkish, it.text.source) }
-        if (mode == CameraMode.SUBTITLES && current != null) lastSubtitle = current
-        val shown = current ?: lastSubtitle
+        if (scene == null && mode == CameraMode.SUBTITLES && current != null) lastSubtitle = current
+        val shown = if (scene != null) scene.caption else current ?: lastSubtitle
         val nextStatus = failure ?: focusStatus ?: when {
             editing -> "Okuma alanı seçiliyor"
             controller != null && !streaming -> "Kamera açılıyor…"
             changingZoom -> "Kamera açısı değişiyor…"
+            scene != null -> if (scene.scene.estimated) "Tahmini takip · ${scene.scene.identity.missionName}"
+                else "Zaman kodlu takip · ${scene.scene.identity.missionName}"
             !streaming -> "Kamera duraklatıldı"
             analysisErrors >= 3 -> "Metin okuma yeniden deneniyor…"
             softFrames >= 2 -> "Görüntü netleşiyor…"
+            detectScenes && mode == CameraMode.SUBTITLES && loadingScenes -> "Sahne arşivi yükleniyor…"
+            detectScenes && mode == CameraMode.SUBTITLES && scenePlayback == null -> "Sahne arşivi açılamadı"
+            detectScenes && detected != null && mode == CameraMode.SUBTITLES ->
+                "${detected.identity.missionName} · ${detected.identity.sceneName}" +
+                    if (detected.estimated) " · Zaman kodu yok" else ""
             first?.fromPack == true -> "GTA 6 Türkçe altyazı paketi"
             first != null -> "Cihazda Türkçe çeviri"
             output.waiting -> "Çevriliyor…"
             output.failed -> "Güvenilir çeviri bekleniyor"
+            detectScenes && mode == CameraMode.SUBTITLES -> "Sinematik sahne aranıyor"
             current == null && shown != null -> "Son altyazı"
             mode == CameraMode.SUBTITLES -> "Altyazı aranıyor"
             else -> "Oyun metni aranıyor"
         }
-        captionDock.render(nextStatus, shown, showEnglish, packReady, colorSpeakers = mode == CameraMode.SUBTITLES)
+        captionDock.render(nextStatus, shown, showEnglish, packReady, colorSpeakers = mode == CameraMode.SUBTITLES,
+            followingScene = scene != null)
         overlay.translations = if (mode == CameraMode.SCREEN) output.showing else emptyList()
         val guidance = when {
             editing -> "Okumak istediğin alanı sürükleyerek çiz."
@@ -691,18 +836,27 @@ class PortalCameraActivity : ComponentActivity() {
         cameraButton?.update(cameraActionLabel)
         regionButton?.isEnabled = canSelectRegion
         focusButton?.isEnabled = canFocus
-        regionButton?.update(regionActionLabel)
+        regionButton?.let { button ->
+            if (button.text.isNotEmpty()) button.update(regionActionLabel)
+            if (landscape) {
+                button.contentDescription = regionActionLabel
+                button.tooltipText = regionActionLabel
+            }
+        }
         paintAngles()
     }
 
     private fun showFullTranslation() {
-        val lines = output.showing.map { CameraCaption(it.turkish, it.text.source) }.ifEmpty { listOfNotNull(lastSubtitle) }
+        val lines = if (sceneFrame != null) listOfNotNull(sceneFrame?.caption) else
+            output.showing.map { CameraCaption(it.turkish, it.text.source) }.ifEmpty { listOfNotNull(lastSubtitle) }
         if (lines.isEmpty()) return
         val text = lines.joinToString("\n\n") {
-            if (showEnglish) "${it.turkish}\n${it.english}" else it.turkish
+            if (showEnglish && it.english.isNotBlank()) "${it.turkish}\n${it.english}" else it.turkish
         }
         val message = if (mode == CameraMode.SUBTITLES) captionColors.style(text) else text
-        AlertDialog.Builder(this).setTitle(mode.label).setMessage(message).setPositiveButton("Kapat", null).show()
+        val identity = sceneFrame?.scene?.identity ?: scenePlayback?.sceneAt(SystemClock.elapsedRealtime())?.identity
+        val title = identity?.let { "${it.missionName} · ${it.sceneName}" } ?: mode.label
+        AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("Kapat", null).show()
     }
 
     private fun switchMode(next: CameraMode) {
@@ -716,6 +870,7 @@ class PortalCameraActivity : ComponentActivity() {
         refocus = streaming
         setEditing(false)
         paintModes()
+        prepareScenes()
     }
 
     private fun paintModes() = modeButtons.forEach { (pick, button) ->
@@ -727,6 +882,7 @@ class PortalCameraActivity : ComponentActivity() {
         overlay.editing = value
         overlay.region = readingRegion.takeIf { value || streaming && mode == CameraMode.SUBTITLES }
         updateFrameRequest()
+        stopScenePlayback(allowSameScene = true)
         session.reset(mode)
     }
 
@@ -766,19 +922,16 @@ class PortalCameraActivity : ComponentActivity() {
             },
             CameraMenuOption(cameraActionLabel, if (controller == null) R.drawable.ic_portal_play
                 else android.R.drawable.ic_media_pause, Miami.aqua, action = ::toggleCamera),
-            CameraMenuOption(regionActionLabel, R.drawable.ic_focus_region, Miami.coral, enabled = canSelectRegion) {
-                setEditing(!editing)
-            },
-            CameraMenuOption("Odakla", android.R.drawable.ic_menu_camera, Miami.lavender, enabled = canFocus) {
-                focusReadingArea(showFeedback = true)
-            },
-            CameraMenuOption("Parlaklık", android.R.drawable.ic_menu_day, Miami.pink, action = ::showExposureOptions),
-        ), columns = 2)
+            sceneDetectionOption(),
+        ), columns = 2, align = Gravity.START)
     }
+
+    private fun sceneDetectionOption() = CameraMenuOption("Sahne algılama", android.R.drawable.ic_media_play,
+        Miami.pink, detectScenes, action = ::toggleSceneDetection)
 
     private fun openMenu(anchor: View) {
         menu?.dismiss()
-        menu = showCameraOptions(anchor, listOf(
+        val options = listOf(
             CameraMenuOption("İngilizceyi göster", R.drawable.ic_mission_text, Miami.aqua, showEnglish) {
                 showEnglish = !showEnglish
                 preferences.edit().putBoolean("showEnglish", showEnglish).apply()
@@ -794,20 +947,30 @@ class PortalCameraActivity : ComponentActivity() {
             CameraMenuOption("GTA 6 altyazı paketi", R.drawable.ic_game_package, Miami.lavender) {
                 startActivity(Intent(this, GamePacksActivity::class.java))
             },
+            CameraMenuOption("Sahne zaman paketi yükle", R.drawable.ic_game_package, Miami.aqua, enabled = !loadingScenes) {
+                selectTimings.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            },
+            CameraMenuOption("Tahmini sinematik takibi", android.R.drawable.ic_media_play, Miami.coral, estimateScenes,
+                action = ::toggleSceneEstimates),
             CameraMenuOption("Kullanım", R.drawable.ic_portal_steps, Miami.pink, action = ::showUsage),
             CameraMenuOption("Otomatik döndür", android.R.drawable.ic_menu_rotate, Palette.blue,
                 requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR) {
                 changeOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
             },
-        ))
+        )
+        menu = showCameraOptions(anchor, if (landscape) options else listOf(sceneDetectionOption()) + options)
     }
 
     private fun showUsage() {
         AlertDialog.Builder(this).setTitle("Portal ekranını okut")
-            .setMessage("Telefonu Portal’a paralel tut. Yatayda, Dikey düğmesinin solundan Kontroller’i aç. " +
+            .setMessage("GTA 6’da İngilizce altyazıları aç ve telefonu Portal’a paralel tut. " +
                 "Alan seç ile altyazının etrafına çerçeve çiz. " +
                 "Odakla düğmesine veya görüntüdeki altyazıya dokun. Yazı parlaklıktan dağılıyorsa Parlaklık menüsünden Daha koyu’yu seç. " +
-                "Dikeyde daha geniş bir görüntü için Geniş açı’ya dokun. Yakınlaştırmak için iki parmağını aç.")
+                "Dikeyde daha geniş bir görüntü için Geniş açı’ya dokun. Yakınlaştırmak için iki parmağını aç.\n\n" +
+                "Yatayda Kontroller, dikeyde üç nokta menüsünden Sahne algılama’yı aç. Sahne eşleşince " +
+                "zaman kodu varsa Türkçe altyazı otomatik devam eder. Zaman paketi üç nokta menüsünden yüklenir. " +
+                "Zaman kodu olmayan sinematikler için aynı menüden Tahmini sinematik takibi’ni açabilirsin. " +
+                "Oyunu duraklatır veya sahneyi atlarsan Takibi durdur’a dokun. Yeniden eşlemek için kamerayı altyazıya tut.")
             .setPositiveButton("Tamam", null).show()
     }
 

@@ -41,3 +41,10 @@ ZIP’in adı SHA-256 özetinden üretilir. Uygulama arşivin boyutunu, özetini
 `scenes` dizisi sahnelerin okuma sırasını, `texts/<görev-id>.json` her sahnedeki repliklerin sırasını belirler. Sahne ilişkisinin eksik olduğu görevlerde **Bütün konuşmayı oku** dosyadaki sırayı kullanır. Böyle bir dosyada replikleri konuşma sırasına göre yaz. Sahne başlığı için `titleTr`, bilinen ortam için `environmentTr` kullan.
 
 `gta-6.gz` bir Türkçe çeviri sözlüğüdür. Görev, sahne, konuşmacı ve sıra bilgilerini görev paketi sağlar. `subtitleKey` alanı İngilizce metnin [PackKey](../../app/src/main/java/com/gametranslator/gametranslator_mobile/core/GamePacks.kt) ile hesaplanan anahtarını kullanır. Uygulama önce `entries`, sonra `segments` tablosunda tam eşleşme arar. Yayımlanmış replikte anahtar varsa ve gerekli altyazı paketi cihazda yoksa onu da otomatik indirir.
+
+
+## Kamera sahne zaman paketi
+
+Canlı Kamera Çevirisi’nde **Kamera ayarları → Sahne zaman paketi yükle** mevcut görev ZIP biçimini kabul eder. Araç, yaya ve sinematik konuşmalarını ayrı sahne kayıtlarıyla tanımla. Her konuşmada en az iki çevrilebilir ve sıraya dizilmiş replik bulunmalı. `startMs` ve `endMs` değerleri aynı kaydın başına göre ölçülür. `en` veya `subtitleKey` alanı ekrandaki İngilizce repliği eşleştirir. `tr` varsa doğrudan kullanılır. Boşsa aynı görevdeki arşiv repliği veya kurulu GTA 6 Türkçe paketi aranır.
+
+Aynı görev ve sahne kimliğine sahip paket satırları, kameranın o sahne için kullandığı zaman çizelgesini günceller. Yeni zaman paketi önceki zaman paketinin yerini alır. Görev Ara/Oku arşivi ayrı kullanılır. Oyun görevleri sıralı altyazı gösterimine ancak o oynanıştaki zamanlamayla uyumlu bir kayıt varken elverir. Oyuncu farklı bir güzergâh seçtiğinde, konuşmayı tetiklemeden beklediğinde veya oyunu duraklattığında kameranın ekranda yeni bir referans repliği görmesi gerekir.

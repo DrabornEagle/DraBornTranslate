@@ -75,6 +75,26 @@ internal fun Button.cameraChoice(selected: Boolean, accent: Int, inset: Int = 0)
     ))
 }
 
+internal fun Button.cameraLensChoice(selected: Boolean, angle: CameraAngle) {
+    val wide = angle == CameraAngle.WIDE
+    val accent = if (wide) Miami.pink else Miami.aqua
+    val glow = if (wide) Miami.lavender else 0xFF86D7FF.toInt()
+    val surface = GradientDrawable(GradientDrawable.Orientation.TL_BR, if (selected) intArrayOf(accent, glow)
+        else intArrayOf(mix(Miami.night, accent, .19f), mix(Miami.night, glow, .11f))).apply {
+        cornerRadius = context.dp(20).toFloat()
+        setStroke(context.dp(1), mix(Miami.edge, accent, .61f))
+    }
+    isSelected = selected
+    val horizontal = context.dp(11)
+    val inset = context.dp(6)
+    background = InsetDrawable(RippleDrawable(ColorStateList.valueOf(0x50FFFFFF), surface, null), 0, inset, 0, inset)
+    setPaddingRelative(horizontal, 0, horizontal, 0)
+    setTextColor(ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(if (selected) Miami.night else mix(Palette.quiet, accent, .55f), if (selected) Miami.night else accent),
+    ))
+}
+
 internal fun Context.cameraIcon(icon: Int, label: String, accent: Int, inset: Int, action: (View) -> Unit) =
     ImageButton(this).apply {
         contentDescription = label

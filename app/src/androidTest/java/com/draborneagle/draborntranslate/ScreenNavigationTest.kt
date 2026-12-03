@@ -25,6 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.GridView
 import android.widget.EditText
 import android.widget.ImageView
@@ -42,6 +43,8 @@ import com.draborneagle.draborntranslate.camera.PortalCameraActivity
 import com.draborneagle.draborntranslate.camera.CameraCaption
 import com.draborneagle.draborntranslate.camera.CameraCaptionColors
 import com.draborneagle.draborntranslate.camera.CameraCaptionDock
+import com.draborneagle.draborntranslate.camera.CameraSceneArchive
+import com.draborneagle.draborntranslate.camera.CameraScenePlayback
 import com.draborneagle.draborntranslate.camera.cameraCaptionDockHeight
 import com.draborneagle.draborntranslate.camera.cameraPreviewRotation
 import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
@@ -114,10 +117,12 @@ class ScreenNavigationTest {
         val settings = app.getSharedPreferences("portal_camera", Context.MODE_PRIVATE)
         val oldOrientation = settings.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
         val oldEnglish = settings.getBoolean("showEnglish", false)
+        val oldSceneDetection = settings.getBoolean("detectScenes", false)
         val oldMode = settings.getString("mode", null)
         settings.edit().putInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT)
-            .putString("mode", "SUBTITLES").commit()
+            .putString("mode", "SUBTITLES").putBoolean("detectScenes", false).commit()
         try {
+            assertFalse(CameraSceneArchive.load(app).isEmpty)
             ActivityScenario.launch(HomeActivity::class.java).use {
                 waitFor { resumed() is HomeActivity }
                 assertReadingOrder(listOf("Canlı Kamera Çevirisi", "Canlı Ses Çevirisi"))
@@ -129,6 +134,13 @@ class ScreenNavigationTest {
                 assertTrue(hasText("Parlaklık"))
                 assertTrue(hasText("Dar açı"))
                 assertTrue(hasText("Geniş açı"))
+                assertTrue(onMain {
+                    val decor = resumed()?.window?.decorView ?: return@onMain false
+                    listOf("Dar açı", "Geniş açı").all { label ->
+                        val chip = decor.findChild { it is TextView && it.text == label } ?: return@all false
+                        chip.height in app.dp(40)..app.dp(44)
+                    }
+                })
                 assertEquals(PreviewView.ScaleType.FIT_CENTER, onMain {
                     (resumed()?.window?.decorView?.findChild { it is PreviewView } as? PreviewView)?.scaleType
                 })
@@ -143,6 +155,10 @@ class ScreenNavigationTest {
                     val dock = decor.findChild { it is CameraCaptionDock } ?: return@waitFor false
                     val controls = decor.findChild { it is TextView && it.text == "Kontroller" } ?: return@waitFor false
                     val portrait = decor.findChild { it is TextView && it.text == "Dikey" } ?: return@waitFor false
+                    val quickActions = listOf("Odakla", "Alan seç", "Parlaklık").map { name ->
+                        val view = decor.findChild { it is Button && it.contentDescription == name } ?: return@waitFor false
+                        Rect().also { view.getGlobalVisibleRect(it) }
+                    }
                     val artwork = decor.findChild {
                         it is ImageView && it.scaleType == ImageView.ScaleType.CENTER_CROP
                     } ?: return@waitFor false
@@ -160,7 +176,9 @@ class ScreenNavigationTest {
                         artwork.getGlobalVisibleRect(artworkRect) && decor.getGlobalVisibleRect(windowRect) &&
                         artworkRect == windowRect && controlsRect.top >= windowRect.top + safe.top &&
                         cameraRect.left >= windowRect.left + safe.left && dockRect.bottom <= windowRect.bottom - safe.bottom &&
-                        controlsRect.right <= portraitRect.left && controlsRect.height() <= app.dp(40) &&
+                        (listOf(controlsRect) + quickActions + portraitRect).zipWithNext().all { (left, right) ->
+                            !left.isEmpty && !right.isEmpty && left.right <= right.left && left.top == right.top
+                        } && controlsRect.height() <= app.dp(40) &&
                         controls.paddingStart >= app.dp(10) && controls.paddingEnd >= app.dp(10) &&
                         viewer.scaleType == PreviewView.ScaleType.FIT_CENTER && cameraRect.width() > decor.width * .85f &&
                         (viewer.background as? ColorDrawable)?.color == Color.TRANSPARENT &&
@@ -171,6 +189,13 @@ class ScreenNavigationTest {
                 screenshot("camera-miami-landscape")
                 assertFalse(hasText("Dar açı"))
                 assertFalse(hasText("Ekran metni"))
+                click("Kontroller")
+                waitForAccessible("Sahne algılama", "camera-controls")
+                val scene = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow
+                    ?.findAccessibilityNodeInfosByText("Sahne algılama")?.firstOrNull { it.isCheckable })
+                assertFalse(scene.isChecked)
+                assertTrue(scene.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                waitFor { settings.getBoolean("detectScenes", false) }
                 click("Kontroller")
                 waitForAccessible("Ekran metni", "camera-controls")
                 val mode = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow
@@ -195,7 +220,39 @@ class ScreenNavigationTest {
             }
         } finally {
             settings.edit().putInt("orientation", oldOrientation).putBoolean("showEnglish", oldEnglish)
-                .putString("mode", oldMode).commit()
+                .putBoolean("detectScenes", oldSceneDetection).putString("mode", oldMode).commit()
+        }
+    }
+
+    @Test
+    fun cameraSceneTimingArchivePlaysVehicleLinesAfterTheCameraStopsSeeingText() {
+        val archive = File.createTempFile("scene-timecodes-", ".zip", app.cacheDir)
+        val installed = File(app.filesDir, "gta-6-camera-timings.zip")
+        try {
+            ZipOutputStream(archive.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("catalog.json"))
+                zip.write("""{"format":1,"version":"2026.12.03.1","gameBuild":"Fixture","missions":[{
+                    "id":"night-drive-fixture","titleTr":"Gece sürüşü","type":"story","summaryTr":"Araç konuşması.",
+                    "textCount":2,"scenes":[{"id":"in-car","titleTr":"Araçta"}]}]}""".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("texts/night-drive-fixture.json"))
+                zip.write("""[{"type":"dialogue","sceneId":"in-car","speaker":"Mina",
+                    "en":"The white truck is waiting down the hill.","tr":"Beyaz kamyon yokuşun aşağısında.",
+                    "startMs":0,"endMs":1400},{"type":"dialogue","sceneId":"in-car","speaker":"Ece",
+                    "en":"Take the service road all the way home.","tr":"Servis yolundan eve dön.",
+                    "startMs":2100,"endMs":3800}]""".toByteArray())
+            }
+            val index = CameraSceneArchive.install(app, Uri.fromFile(archive))
+            val player = CameraScenePlayback(index, allowEstimate = false)
+            assertFalse(player.observe("The white truck is waiting down the hill.", 6000))
+            assertTrue(player.observe("The white truck is waiting down the hill.", 6180))
+            assertEquals("Gece sürüşü", player.sceneAt(6180)?.identity?.missionName)
+            assertNull(player.frame(7900)?.caption)
+            assertEquals("Ece: Servis yolundan eve dön.", player.frame(8100)?.caption?.turkish)
+            assertNull(player.frame(9800))
+        } finally {
+            installed.delete()
+            archive.delete()
         }
     }
 
