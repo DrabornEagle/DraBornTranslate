@@ -70,6 +70,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -134,13 +135,13 @@ class ScreenNavigationTest {
                 assertTrue(hasText("Parlaklık"))
                 assertTrue(hasText("Dar açı"))
                 assertTrue(hasText("Geniş açı"))
-                assertTrue(onMain {
-                    val decor = resumed()?.window?.decorView ?: return@onMain false
+                waitFor {
+                    val decor = resumed()?.window?.decorView ?: return@waitFor false
                     listOf("Dar açı", "Geniş açı").all { label ->
                         val chip = decor.findChild { it is TextView && it.text == label } ?: return@all false
                         chip.height in app.dp(40)..app.dp(44)
                     }
-                })
+                }
                 assertEquals(PreviewView.ScaleType.FIT_CENTER, onMain {
                     (resumed()?.window?.decorView?.findChild { it is PreviewView } as? PreviewView)?.scaleType
                 })
