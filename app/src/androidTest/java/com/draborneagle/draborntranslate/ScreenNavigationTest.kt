@@ -168,12 +168,16 @@ class ScreenNavigationTest {
                         ?: return@waitFor false
                     val cameraRect = Rect()
                     val dockRect = Rect()
+                    val title = decor.findChild { it is TextView && it.text == "Canlı Kamera Çevirisi" }
+                        ?: return@waitFor false
+                    val titleRect = Rect()
                     val controlsRect = Rect()
                     val portraitRect = Rect()
                     val artworkRect = Rect()
                     val windowRect = Rect()
                     viewer.getGlobalVisibleRect(cameraRect) && dock.getGlobalVisibleRect(dockRect) &&
-                        controls.getGlobalVisibleRect(controlsRect) && portrait.getGlobalVisibleRect(portraitRect) &&
+                        title.getGlobalVisibleRect(titleRect) && controls.getGlobalVisibleRect(controlsRect) &&
+                        portrait.getGlobalVisibleRect(portraitRect) && titleRect.right <= controlsRect.left &&
                         artwork.getGlobalVisibleRect(artworkRect) && decor.getGlobalVisibleRect(windowRect) &&
                         artworkRect == windowRect && controlsRect.top >= windowRect.top + safe.top &&
                         cameraRect.left >= windowRect.left + safe.left && dockRect.bottom <= windowRect.bottom - safe.bottom &&

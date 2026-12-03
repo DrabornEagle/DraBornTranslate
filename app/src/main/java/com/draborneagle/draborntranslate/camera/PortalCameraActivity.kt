@@ -622,11 +622,6 @@ class PortalCameraActivity : ComponentActivity() {
         setPadding(padding, dp(1), padding, dp(if (landscape) 1 else 4))
         addView(cameraIcon(R.drawable.ic_arrow_back, "Geri", Miami.coral, inset) { finish() },
             LinearLayout.LayoutParams(height, height))
-        if (landscape) {
-            addView(createLandscapeControls(inset), LinearLayout.LayoutParams(-2, height).apply {
-                marginStart = dp(4)
-            })
-        }
         addView(copy("Canlı Kamera Çevirisi", if (landscape) 16 else 18, Palette.white, true).apply {
             includeFontPadding = false
             maxLines = if (landscape) 1 else 2
@@ -636,6 +631,11 @@ class PortalCameraActivity : ComponentActivity() {
             marginStart = dp(9)
             marginEnd = dp(6)
         })
+        if (landscape) {
+            addView(createLandscapeControls(inset), LinearLayout.LayoutParams(-2, height).apply {
+                marginStart = dp(4)
+            })
+        }
         addView(cameraAction(if (landscape) "Dikey" else "Yatay", Miami.pink, inset) {
             changeOrientation(if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
@@ -804,21 +804,19 @@ class PortalCameraActivity : ComponentActivity() {
             editing -> "Okuma alanı seçiliyor"
             controller != null && !streaming -> "Kamera açılıyor…"
             changingZoom -> "Kamera açısı değişiyor…"
-            scene != null -> if (scene.scene.estimated) "Tahmini takip · ${scene.scene.identity.missionName}"
-                else "Zaman kodlu takip · ${scene.scene.identity.missionName}"
+            scene != null -> scene.scene.identity.missionName
             !streaming -> "Kamera duraklatıldı"
             analysisErrors >= 3 -> "Metin okuma yeniden deneniyor…"
             softFrames >= 2 -> "Görüntü netleşiyor…"
             detectScenes && mode == CameraMode.SUBTITLES && loadingScenes -> "Sahne arşivi yükleniyor…"
             detectScenes && mode == CameraMode.SUBTITLES && scenePlayback == null -> "Sahne arşivi açılamadı"
             detectScenes && detected != null && mode == CameraMode.SUBTITLES ->
-                "${detected.identity.missionName} · ${detected.identity.sceneName}" +
-                    if (detected.estimated) " · Zaman kodu yok" else ""
+                detected.identity.missionName
+            detectScenes && mode == CameraMode.SUBTITLES -> "Sahne Aranıyor"
             first?.fromPack == true -> "GTA 6 Türkçe altyazı paketi"
             first != null -> "Cihazda Türkçe çeviri"
             output.waiting -> "Çevriliyor…"
             output.failed -> "Güvenilir çeviri bekleniyor"
-            detectScenes && mode == CameraMode.SUBTITLES -> "Sinematik sahne aranıyor"
             current == null && shown != null -> "Son altyazı"
             mode == CameraMode.SUBTITLES -> "Altyazı aranıyor"
             else -> "Oyun metni aranıyor"
