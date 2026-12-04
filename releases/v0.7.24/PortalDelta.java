@@ -172,27 +172,18 @@ final class PortalDelta {
                 for (var instruction : method.getImplementation().getInstructions()) {
                     if (!(instruction instanceof ReferenceInstruction ref) || !(ref.getReference() instanceof MethodReference target)
                             || !target.getDefiningClass().startsWith(APP)) continue;
-                    if (preserve(type.getType()) && !target.getDefiningClass().startsWith(AUDIO)) continue;
-                    if (!preserve(type.getType()) && !preserve(target.getDefiningClass())
-                            && !target.getDefiningClass().startsWith(AUDIO)) continue;
+                    // D8 already links calls between classes produced by the same Gradle build.
+                    // Verify calls across the released and rebuilt DEX classes after merging.
+                    if (preserve(type.getType())) {
+                        if (!target.getDefiningClass().startsWith(AUDIO)) continue;
+                    } else if (!preserve(target.getDefiningClass())) continue;
                     ClassDef recipient = result.get(target.getDefiningClass());
                     if (recipient == null || !hasMethod(recipient, target, result)) {
-                        // A call can be inherited from an Android framework class absent from DEX.
-                        if (recipient != null && target.getDefiningClass().equals(type.getType())
-                                && inheritsAndroidClass(type, result)) continue;
                         throw new IllegalStateException("Cannot link " + target + " from " + method);
                     }
                 }
             }
         }
-    }
-
-    private static boolean inheritsAndroidClass(ClassDef type, Map<String, ClassDef> result) {
-        // Only defer to a superclass if it is actually provided by Android.
-        if (type.getSuperclass() == null) return false;
-        ClassDef parent = result.get(type.getSuperclass());
-        if (parent != null) return inheritsAndroidClass(parent, result);
-        return type.getSuperclass().startsWith("Landroid/");
     }
 
     private static boolean hasMethod(ClassDef type, MethodReference target, Map<String, ClassDef> result) {
