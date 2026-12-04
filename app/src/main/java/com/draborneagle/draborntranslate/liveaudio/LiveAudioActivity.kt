@@ -9,8 +9,8 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.drawable.RippleDrawable
+import android.graphics.text.LineBreaker
 import android.os.Bundle
-import android.text.Layout
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -190,13 +190,13 @@ class LiveAudioActivity : Activity() {
         addView(mission, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         translated = copy("", 24, Palette.white, true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            breakStrategy = Layout.BREAK_STRATEGY_HIGH_QUALITY
+            breakStrategy = LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
             setLineSpacing(dp(4).toFloat(), 1f)
             letterSpacing = -.013f
         }
         addBelow(translated, 10)
         original = copy("", 15, VoiceColors.soft).apply {
-            breakStrategy = Layout.BREAK_STRATEGY_HIGH_QUALITY
+            breakStrategy = LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
             setLineSpacing(dp(3).toFloat(), 1f)
         }
         sourceBlock = stack().apply {
