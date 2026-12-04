@@ -1,10 +1,10 @@
-# DraBornTranslate v0.7.31
+# DraBornTranslate v0.7.32
 
-**Android 10+ · ARM64 · Android sürüm kodu 49**
+**Android 10+ · ARM64 · Android sürüm kodu 50**
 
-[İmzalı APK ve sürüm notları](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.31)
+[İmzalı APK ve sürüm notları](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.32)
 
-v0.7.31 imzalı APK’yı indir ve mevcut kurulumun üzerine yükle. İlk kurulumda **Oyun paketleri → GTA 6 altyazı paketini indir** yolunu kullan. Paket cihaza kaydedilir. Pakete uyan satırlar yerel tablodan, diğer metinler telefondaki Töz-Çevir modelinden alınır.
+v0.7.32 imzalı APK’yı indir ve mevcut kurulumun üzerine yükle. İlk kurulumda **Oyun paketleri → GTA 6 altyazı paketini indir** yolunu kullan. Paket cihaza kaydedilir. Pakete uyan satırlar yerel tablodan, diğer metinler telefondaki Töz-Çevir modelinden alınır.
 
 ## PS5 ve TV
 
@@ -27,10 +27,10 @@ PS5’te ikinci Remote Play oturumu kabul edilmezse ana ekrandaki **Telefonda oy
 ## Portal mikrofonuyla canlı altyazı
 
 1. Ana ekranda **Canlı Ses Çevirisi**’ni aç.
-2. **Yapay zekâ çeviri motoru** bölümünde **GTA 6** veya **Töz-Çevir-1** seç.
+2. **Çeviri motoru** bölümünde **Normal Çeviri** veya **GTA 6-Özel Çeviri** seç.
 3. **Canlı Çeviriyi Başlat** düğmesine dokun ve mikrofon iznini ver. Türkçe altyazı telefon ekranında görünür.
 
-GTA 6 motoru, konuşma güvenilir biçimde eşleştiğinde arşivdeki Türkçe altyazıyı ve görev adını gösterir. Diğer konuşmaları, kamera ekranıyla ortak Töz motoru çevirir.
+**GTA 6-Özel Çeviri**, konuşma güvenilir biçimde eşleştiğinde arşivdeki Türkçe altyazıyı ve görev adını gösterir. Diğer konuşmaları, kamera ekranıyla ortak Töz motoru çevirir.
 
 ## GTA 6 profili
 

@@ -8,8 +8,8 @@ import com.draborneagle.draborntranslate.TranslationReply
 import com.draborneagle.draborntranslate.camera.CameraSceneIdentity
 
 internal enum class AudioEngine(val title: String, val profile: GameReadingProfile) {
-    TOZ("Töz-Çevir-1", GameReadingProfile.GENERAL),
-    GTA("GTA 6", GameReadingProfile.GTA_6);
+    TOZ("Normal Çeviri", GameReadingProfile.GENERAL),
+    GTA("GTA 6-Özel Çeviri", GameReadingProfile.GTA_6);
 
     companion object {
         private fun settings(context: Context) = context.getSharedPreferences("live_voice", Context.MODE_PRIVATE)

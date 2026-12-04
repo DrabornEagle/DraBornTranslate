@@ -4,94 +4,82 @@ package com.draborneagle.draborntranslate.liveaudio
 import android.Manifest
 import android.animation.ValueAnimator
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
-import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.text.Layout
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import com.draborneagle.draborntranslate.Miami
 import com.draborneagle.draborntranslate.Palette
 import com.draborneagle.draborntranslate.R
 import com.draborneagle.draborntranslate.actionRow
 import com.draborneagle.draborntranslate.addBelow
+import com.draborneagle.draborntranslate.backButton
 import com.draborneagle.draborntranslate.camera.CameraCaptionColors
 import com.draborneagle.draborntranslate.copy
 import com.draborneagle.draborntranslate.dp
 import com.draborneagle.draborntranslate.filled
-import com.draborneagle.draborntranslate.miamiChoice
-import com.draborneagle.draborntranslate.miamiPanel
 import com.draborneagle.draborntranslate.navTile
-import com.draborneagle.draborntranslate.press
 import com.draborneagle.draborntranslate.row
 import com.draborneagle.draborntranslate.scrollColumn
 import com.draborneagle.draborntranslate.stack
-import com.draborneagle.draborntranslate.titleBar
 
 class LiveAudioActivity : Activity() {
     private val speakers = CameraCaptionColors()
     private lateinit var selection: AudioEngine
-    private lateinit var toz: Button
-    private lateinit var gta: Button
+    private lateinit var normalMode: Button
+    private lateinit var gtaMode: Button
     private lateinit var startPause: Button
     private lateinit var stop: Button
     private lateinit var status: TextView
+    private lateinit var microphoneIssue: TextView
     private lateinit var mission: TextView
     private lateinit var translationInfo: TextView
     private lateinit var translated: TextView
+    private lateinit var sourceBlock: LinearLayout
     private lateinit var original: TextView
     private lateinit var wave: VoiceWave
+    private var wide = false
     private val observer: (AudioState) -> Unit = ::render
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selection = AudioEngine.selected(this)
-        val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val (scroll, content) = scrollColumn()
         val screen = stack().apply {
-            addView(titleBar(TITLE, Miami.pink))
+            addView(header())
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val controls = stack().apply {
             addView(enginePicker())
-            addBelow(signalPanel(wide), 12)
-            startPause = press("Canlı Çeviriyi Başlat", Miami.aqua, ::toggle)
-            stop = press("Durdur", Miami.coral) { send(LiveAudioService.STOP) }
-            addBelow(actionRow(startPause, stop), 10)
+            addBelow(microphonePanel(), 10)
         }
-        val subtitles = subtitlePanel()
+        val captions = subtitlePanel()
         if (wide) {
             content.addView(row().apply {
                 gravity = Gravity.TOP
-                addView(controls, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(7) })
-                addView(subtitles, LinearLayout.LayoutParams(0, -2, 1.25f).apply { marginStart = dp(7) })
+                addView(controls, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+                addView(captions, LinearLayout.LayoutParams(0, -1, 1.16f).apply { marginStart = dp(6) })
             })
         } else {
+            val artworkHeight = ((resources.configuration.screenHeightDp - 490) * .36f).toInt().coerceIn(14, 144)
+            content.setPadding(dp(16), dp(artworkHeight), dp(16), dp(14))
             content.addView(controls)
-            content.addBelow(subtitles, 12)
+            content.addView(captions, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = dp(11) })
         }
         setContentView(FrameLayout(this).apply {
-            addView(ImageView(context).apply {
-                setImageResource(R.drawable.miami_waterfront)
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                foreground = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(0xE9090B19.toInt(), 0x7C151027, 0xED090B19.toInt()))
-            }, FrameLayout.LayoutParams(-1, -1))
+            addView(voiceArtwork(), FrameLayout.LayoutParams(-1, -1))
             addView(screen, FrameLayout.LayoutParams(-1, -1))
             ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
                 val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -114,8 +102,8 @@ class LiveAudioActivity : Activity() {
         render(LiveAudioSession.state)
         if (savedInstanceState == null && ValueAnimator.areAnimatorsEnabled()) {
             content.alpha = 0f
-            content.translationY = dp(10).toFloat()
-            content.animate().alpha(1f).translationY(0f).setDuration(220).start()
+            content.translationY = dp(8).toFloat()
+            content.animate().alpha(1f).translationY(0f).setDuration(230).start()
         }
     }
 
@@ -129,42 +117,95 @@ class LiveAudioActivity : Activity() {
         super.onStop()
     }
 
-    private fun enginePicker() = miamiPanel(Miami.pink).apply {
-        addView(copy("Yapay zekâ çeviri motoru", 14, Miami.pink, true).apply { isAccessibilityHeading = true })
-        toz = press(AudioEngine.TOZ.title) { select(AudioEngine.TOZ) }
-        gta = press(AudioEngine.GTA.title) { select(AudioEngine.GTA) }
-        addBelow(actionRow(toz, gta), 8)
+    private fun header() = row().apply {
+        setPadding(dp(16), dp(5), dp(16), dp(5))
+        val back = backButton(VoiceColors.pink) { finish() }.apply {
+            setColorFilter(VoiceColors.pink)
+            background = RippleDrawable(ColorStateList.valueOf(0x32FFFFFF),
+                voiceGradient(16, 0xBBE18AC1.toInt(), 0xE82F1A36.toInt(), 0xF0152035.toInt()), null)
+        }
+        addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
+        addView(copy(TITLE, 22, Palette.white, true).apply {
+            isAccessibilityHeading = true
+            setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), 0xE009101E.toInt())
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
     }
 
-    private fun signalPanel(wide: Boolean) = miamiPanel(Miami.aqua).apply {
-        addView(copy("Telefon mikrofonu", 14, Miami.aqua, true).apply { isAccessibilityHeading = true })
-        wave = VoiceWave(context)
-        addBelow(wave.apply {
-            background = filled(0xFF151429.toInt(), 17)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    private fun enginePicker() = voiceCard().apply {
+        addView(copy("Çeviri motoru", 14, VoiceColors.soft, true).apply { isAccessibilityHeading = true })
+        normalMode = voiceMode(AudioEngine.TOZ) { select(AudioEngine.TOZ) }
+        gtaMode = voiceMode(AudioEngine.GTA) { select(AudioEngine.GTA) }
+        addBelow(row().apply {
+            addView(normalMode, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(5) })
+            addView(gtaMode, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(5) })
         }, 8)
-        wave.layoutParams.height = dp(if (wide) 56 else 80)
-        status = copy("", 14, Palette.white, true).apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        addBelow(status, 8)
     }
 
-    private fun subtitlePanel() = miamiPanel(Miami.lavender).apply {
-        addView(copy("Türkçe altyazı", 14, Miami.lavender, true).apply { isAccessibilityHeading = true })
-        mission = copy("", 14, Miami.aqua, true).apply {
+    private fun microphonePanel() = voiceCard().apply {
+        status = copy("", 12, VoiceColors.soft, true).apply {
+            maxWidth = dp(112)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        addBelow(mission, 8)
+        addView(row().apply {
+            addView(voiceGlyph(R.drawable.ic_live_audio_mic, VoiceColors.aqua),
+                LinearLayout.LayoutParams(dp(32), dp(32)))
+            addView(copy("Telefon mikrofonu", 15, Palette.white, true).apply { isAccessibilityHeading = true },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8); marginEnd = dp(6) })
+            addView(status, LinearLayout.LayoutParams(-2, -2))
+        })
+        wave = VoiceWave(context).apply {
+            background = voiceGradient(13, VoiceColors.line, 0xFF0A1326.toInt(), 0xFF1C1530.toInt())
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        addView(wave, LinearLayout.LayoutParams(-1, dp(if (wide) 45 else 54)).apply { topMargin = dp(9) })
+        microphoneIssue = copy("", 14, VoiceColors.coral).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        addBelow(microphoneIssue, 7)
+        startPause = voiceAction("Canlı Çeviriyi Başlat", primary = true, ::toggle)
+        stop = voiceAction("Durdur", primary = false) { send(LiveAudioService.STOP) }
+        addBelow(actionRow(startPause, stop), 10)
+    }
+
+    private fun subtitlePanel() = voiceCard(captions = true).apply {
+        minimumHeight = dp(if (wide) 208 else 166)
+        addView(View(context).apply {
+            background = voiceGradient(2, 0, VoiceColors.pink, VoiceColors.lavender, VoiceColors.aqua)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(-1, dp(2)).apply { bottomMargin = dp(12) })
+        addView(row().apply {
+            addView(voiceGlyph(R.drawable.ic_mission_text, VoiceColors.lavender),
+                LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(copy("Türkçe altyazı", 16, Palette.white, true).apply { isAccessibilityHeading = true },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(9) })
+        })
+        mission = copy("", 13, VoiceColors.aqua, true).apply {
+            background = filled(0xFF153241.toInt(), 12, 0x567AF3DE)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        addView(mission, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         translated = copy("", 24, Palette.white, true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            minHeight = dp(72)
+            breakStrategy = Layout.BREAK_STRATEGY_HIGH_QUALITY
+            setLineSpacing(dp(4).toFloat(), 1f)
+            letterSpacing = -.013f
         }
-        addBelow(translated, 8)
-        original = copy("", 14, Palette.quiet)
-        addBelow(original, 4)
-        translationInfo = copy("", 12, Miami.pink, true)
-        addBelow(translationInfo, 10)
+        addBelow(translated, 10)
+        original = copy("", 15, VoiceColors.soft).apply {
+            breakStrategy = Layout.BREAK_STRATEGY_HIGH_QUALITY
+            setLineSpacing(dp(3).toFloat(), 1f)
+        }
+        sourceBlock = stack().apply {
+            addView(View(context).apply { setBackgroundColor(VoiceColors.line) }, LinearLayout.LayoutParams(-1, dp(1)))
+            addBelow(copy("İngilizce", 12, VoiceColors.lavender, true), 8)
+            addBelow(original, 2)
+        }
+        addBelow(sourceBlock, 11)
+        translationInfo = copy("", 12, VoiceColors.pink, true)
+        addBelow(translationInfo, 8)
     }
 
     private fun select(engine: AudioEngine) {
@@ -177,42 +218,73 @@ class LiveAudioActivity : Activity() {
     }
 
     private fun renderChoice() {
-        toz.miamiChoice(selection == AudioEngine.TOZ, Miami.aqua)
-        gta.miamiChoice(selection == AudioEngine.GTA, Miami.pink)
+        normalMode.isSelected = selection == AudioEngine.TOZ
+        gtaMode.isSelected = selection == AudioEngine.GTA
     }
 
     private fun render(state: AudioState) {
-        toz.isEnabled = !state.active
-        gta.isEnabled = !state.active
-        toz.alpha = if (state.active && selection != AudioEngine.TOZ) .52f else 1f
-        gta.alpha = if (state.active && selection != AudioEngine.GTA) .52f else 1f
-        startPause.isEnabled = state.stage != AudioStage.PREPARING
-        startPause.setLabel(when (state.stage) {
-            AudioStage.LISTENING, AudioStage.INTERRUPTED -> "Duraklat"
-            AudioStage.PAUSED -> "Devam et"
-            AudioStage.PREPARING -> "Hazırlanıyor"
-            else -> "Canlı Çeviriyi Başlat"
-        })
-        stop.visibility = if (state.stage == AudioStage.PAUSED || state.active) View.VISIBLE else View.GONE
-        status.setLabel(state.issue ?: when (state.stage) {
-            AudioStage.PREPARING -> "Ses motoru hazırlanıyor"
-            AudioStage.INTERRUPTED -> "Mikrofon bekleniyor"
-            AudioStage.PAUSED -> "Duraklatıldı"
-            AudioStage.LISTENING -> when {
-                state.meter.clipped -> "Ses çok yüksek"
-                state.meter.talking -> "Konuşma algılandı"
-                else -> "Dinleniyor"
-            }
-            else -> "Portal sesini çevirmek için başlat."
-        })
-        wave.level(if (state.stage == AudioStage.LISTENING) state.meter else null)
+        normalMode.isEnabled = !state.active
+        gtaMode.isEnabled = !state.active
+        renderMicrophone(state)
+        renderSubtitles(state)
+    }
 
+    private fun renderMicrophone(state: AudioState) {
+        val stage = state.stage
+        val canPause = stage == AudioStage.LISTENING || stage == AudioStage.INTERRUPTED
+        val label = when {
+            canPause -> "Duraklat"
+            stage == AudioStage.PAUSED -> "Devam et"
+            stage == AudioStage.PREPARING -> "Hazırlanıyor"
+            else -> "Canlı Çeviriyi Başlat"
+        }
+        if (startPause.text != label || startPause.compoundDrawablesRelative[0] == null) {
+            startPause.text = label
+            val icon = if (canPause) android.R.drawable.ic_media_pause else R.drawable.ic_portal_play
+            startPause.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+        }
+        startPause.isEnabled = stage != AudioStage.PREPARING
+        val showStop = stage == AudioStage.PAUSED || state.active
+        val stopVisibility = if (showStop) View.VISIBLE else View.GONE
+        if (stop.visibility != stopVisibility) {
+            stop.visibility = stopVisibility
+            startPause.layoutParams = (startPause.layoutParams as LinearLayout.LayoutParams).apply {
+                marginEnd = if (showStop) dp(5) else 0
+            }
+        }
+
+        val (caption, accent) = when (stage) {
+            AudioStage.PREPARING -> "Hazırlanıyor" to VoiceColors.lavender
+            AudioStage.INTERRUPTED -> "Bekleniyor" to VoiceColors.coral
+            AudioStage.PAUSED -> "Duraklatıldı" to VoiceColors.lavender
+            AudioStage.ERROR -> "Mikrofon kapalı" to VoiceColors.coral
+            AudioStage.LISTENING -> when {
+                state.meter.clipped -> "Ses yüksek" to VoiceColors.coral
+                state.meter.talking -> "Konuşma var" to VoiceColors.aqua
+                else -> "Dinleniyor" to VoiceColors.aqua
+            }
+            AudioStage.READY -> "Hazır" to VoiceColors.soft
+        }
+        if (status.text != caption || status.currentTextColor != accent) {
+            status.text = caption
+            status.setTextColor(accent)
+            status.background = filled(0xFF15263A.toInt(), 10, (accent and 0x00FFFFFF) or 0x49000000)
+        }
+        microphoneIssue.visibility = if (state.issue == null) View.GONE else View.VISIBLE
+        microphoneIssue.setLabel(state.issue.orEmpty())
+        wave.level(state.meter.takeIf { stage == AudioStage.LISTENING })
+    }
+
+    private fun renderSubtitles(state: AudioState) {
         mission.visibility = if (selection == AudioEngine.GTA) View.VISIBLE else View.GONE
-        mission.setLabel(state.mission?.missionName ?: if (state.missionArchiveUnavailable) "Görev arşivi açılamadı"
-            else if (state.active) "Görev aranıyor" else "Otomatik görev algılama")
+        mission.setLabel(state.mission?.missionName ?: when {
+            state.missionArchiveUnavailable -> "Görev arşivi açılamadı"
+            state.active -> "Görev aranıyor"
+            else -> "Otomatik görev algılama"
+        })
         val subtitle = state.subtitle
         val source = subtitle?.english ?: state.failed ?: state.pending.orEmpty()
-        original.visibility = if (source.isBlank()) View.GONE else View.VISIBLE
+        sourceBlock.visibility = if (source.isBlank()) View.GONE else View.VISIBLE
         original.setLabel(source)
         val text = subtitle?.turkish ?: when {
             state.failed != null -> "Çeviri alınamadı"
@@ -220,11 +292,16 @@ class LiveAudioActivity : Activity() {
             else -> "Altyazı bekleniyor"
         }
         if (translated.text.toString() != text) translated.text = speakers.style(text)
+        val size = if (subtitle == null) 20f else if (wide) 23f else 24f
+        val pixels = android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_SP, size, resources.displayMetrics)
+        if (translated.textSize != pixels) translated.textSize = size
+        translated.setTextColor(if (subtitle == null) VoiceColors.soft else Palette.white)
         val info = when {
+            subtitle == null -> ""
             state.pending != null -> "Yeni konuşma çevriliyor"
             state.failed != null -> "Son konuşma çevrilemedi"
-            subtitle != null -> "${if (subtitle.fromArchive) "GTA 6 arşivi" else "Töz-Çevir-1"} · ${subtitle.latencyMs} ms"
-            else -> ""
+            else -> "${if (subtitle.fromArchive) AudioEngine.GTA.title else AudioEngine.TOZ.title} · ${subtitle.latencyMs} ms"
         }
         translationInfo.visibility = if (info.isBlank()) View.GONE else View.VISIBLE
         translationInfo.setLabel(info)
@@ -266,44 +343,7 @@ internal object LiveAudioEntry {
     fun add(activity: Activity, content: LinearLayout) {
         content.addBelow(activity.navTile(
             "Canlı Ses Çevirisi", "Portal sesini Türkçe altyazıya dönüştür",
-            android.R.drawable.ic_btn_speak_now, Miami.pink, 0xFF452450.toInt() to 0xFF172E3D.toInt(),
+            R.drawable.ic_live_audio_mic, VoiceColors.pink, 0xFF452450.toInt() to 0xFF172E3D.toInt(),
         ) { activity.startActivity(Intent(activity, LiveAudioActivity::class.java)) }, 12)
-    }
-}
-
-private class VoiceWave(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val history = FloatArray(32)
-    private var last: SpeechMeter? = null
-
-    fun level(meter: SpeechMeter?) {
-        if (meter == null && last == null) return
-        last = meter
-        history.copyInto(history, destinationOffset = 0, startIndex = 1)
-        history[history.lastIndex] = meter?.let {
-            val volume = ((it.db + 68f) / 50f).coerceIn(0f, 1f)
-            if (it.talking) volume else volume * .26f
-        } ?: 0f
-        if (meter == null) history.fill(0f)
-        invalidate()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        paint.shader = if (w > 0) LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
-            intArrayOf(Miami.aqua, Miami.lavender, Miami.pink, Miami.coral), null, Shader.TileMode.CLAMP) else null
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val margin = context.dp(13).toFloat()
-        val step = ((width - margin * 2) / history.size).coerceAtLeast(2f)
-        val radius = step * .25f
-        val center = height / 2f
-        for (i in history.indices) {
-            val x = margin + step * (i + .5f)
-            val length = context.dp(2) + history[i] * height * .41f
-            paint.alpha = if (last == null) 125 else 238
-            canvas.drawRoundRect(x - radius, center - length, x + radius, center + length, radius, radius, paint)
-        }
     }
 }

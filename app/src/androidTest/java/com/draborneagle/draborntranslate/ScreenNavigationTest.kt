@@ -44,12 +44,17 @@ import com.draborneagle.draborntranslate.camera.CameraCaption
 import com.draborneagle.draborntranslate.camera.CameraCaptionColors
 import com.draborneagle.draborntranslate.camera.CameraCaptionDock
 import com.draborneagle.draborntranslate.camera.CameraSceneArchive
+import com.draborneagle.draborntranslate.camera.CameraSceneIdentity
 import com.draborneagle.draborntranslate.camera.CameraScenePlayback
 import com.draborneagle.draborntranslate.camera.cameraCaptionDockHeight
 import com.draborneagle.draborntranslate.camera.cameraPreviewRotation
 import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
 import com.draborneagle.draborntranslate.liveaudio.AudioEngine
+import com.draborneagle.draborntranslate.liveaudio.AudioStage
+import com.draborneagle.draborntranslate.liveaudio.AudioState
+import com.draborneagle.draborntranslate.liveaudio.AudioSubtitle
 import com.draborneagle.draborntranslate.liveaudio.LiveAudioActivity
+import com.draborneagle.draborntranslate.liveaudio.LiveAudioSession
 import com.gametranslator.gametranslator_mobile.ConsoleStudioActivity
 import com.gametranslator.gametranslator_mobile.Store
 import com.gametranslator.gametranslator_mobile.core.PackKey
@@ -97,24 +102,58 @@ class ScreenNavigationTest {
     @Test
     fun liveAudioOpensFromHomeAndRemembersTheGtaEngine() {
         val previous = AudioEngine.selected(app)
+        val priorState = onMain { LiveAudioSession.state }
         AudioEngine.select(app, AudioEngine.TOZ)
+        onMain { LiveAudioSession.update { AudioState() } }
         try {
             ActivityScenario.launch(HomeActivity::class.java).use {
                 waitFor { resumed() is HomeActivity }
                 click("Canlı Ses Çevirisi")
                 waitFor { resumed() is LiveAudioActivity && hasText("Canlı Çeviriyi Başlat") }
-                assertTrue(hasText("Yapay zekâ çeviri motoru"))
+                assertTrue(hasText("Çeviri motoru"))
                 assertTrue(hasText("Telefon mikrofonu"))
-                assertTrue(hasText("Töz-Çevir-1"))
-                click("GTA 6")
+                assertTrue(hasText("Normal Çeviri"))
+                assertFalse(hasText("Töz-Çevir-1"))
+                click("GTA 6-Özel Çeviri")
                 waitFor { hasText("Otomatik görev algılama") }
                 assertEquals(AudioEngine.GTA, AudioEngine.selected(app))
                 onMain { resumed()?.recreate() }
                 waitFor { resumed() is LiveAudioActivity && hasText("Otomatik görev algılama") }
+                screenshot("live-audio-miami-portrait")
+
+                val turkish = "Jason: Eski köprünün yanından geç ve ikinci kavşakta sağa dön. Seni limanda bekleyeceğim."
+                val english = "Pass the old bridge and turn right at the second intersection. I'll wait at the docks."
+                onMain {
+                    LiveAudioSession.update {
+                        AudioState(
+                            stage = AudioStage.PAUSED,
+                            mission = CameraSceneIdentity("harbor", "street", "Limana dönüş", "İskele", false),
+                            subtitle = AudioSubtitle(turkish, english, 285L, true),
+                        )
+                    }
+                    resumed()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                }
+                waitFor {
+                    val audio = resumed() as? LiveAudioActivity
+                    audio?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                        hasText("Limana dönüş") && hasText(turkish) && hasText(english)
+                }
+                onMain {
+                    val screen = checkNotNull(resumed()?.window?.decorView)
+                    val caption = screen.findChild { it is TextView && it.text.toString() == turkish } as TextView
+                    val lines = checkNotNull(caption.layout)
+                    assertTrue(lines.lineCount >= 2)
+                    assertTrue(lines.getLineBottom(lines.lineCount - 1) <=
+                        caption.height - caption.compoundPaddingTop - caption.compoundPaddingBottom)
+                    assertTrue((caption.text as Spanned).getSpans(0, 5, ForegroundColorSpan::class.java).isNotEmpty())
+                }
+                assertTrue(hasText("GTA 6-Özel Çeviri · 285 ms"))
+                screenshot("live-audio-miami-landscape")
                 onMain { resumed()?.finish() }
             }
         } finally {
             AudioEngine.select(app, previous)
+            onMain { LiveAudioSession.update { priorState } }
         }
     }
 
