@@ -150,8 +150,13 @@ class ScreenNavigationTest {
                     assertTrue(lines.getLineBottom(lines.lineCount - 1) <=
                         caption.height - caption.compoundPaddingTop - caption.compoundPaddingBottom)
                     assertTrue((caption.text as Spanned).getSpans(0, 5, ForegroundColorSpan::class.java).isNotEmpty())
+                    val source = screen.findChild { it is TextView && it.text == english } as TextView
+                    assertTrue(source.getGlobalVisibleRect(visible))
+                    assertEquals(source.height, visible.height())
+                    val timing = screen.findChild { it is TextView && it.text == "GTA 6-Özel Çeviri · 285 ms" } as TextView
+                    assertTrue(timing.getGlobalVisibleRect(visible))
+                    assertEquals(timing.height, visible.height())
                 }
-                assertTrue(hasText("GTA 6-Özel Çeviri · 285 ms"))
                 screenshot("live-audio-miami-landscape")
                 onMain { resumed()?.finish() }
             }

@@ -71,13 +71,13 @@ class LiveAudioActivity : Activity() {
             content.addView(row().apply {
                 gravity = Gravity.TOP
                 addView(controls, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
-                addView(captions, LinearLayout.LayoutParams(0, -1, 1.16f).apply { marginStart = dp(6) })
+                addView(captions, LinearLayout.LayoutParams(0, -2, 1.16f).apply { marginStart = dp(6) })
             })
         } else {
             val artworkHeight = ((resources.configuration.screenHeightDp - 490) * .36f).toInt().coerceIn(14, 144)
             content.setPadding(dp(16), dp(artworkHeight), dp(16), dp(14))
             content.addView(controls)
-            content.addView(captions, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = dp(11) })
+            content.addBelow(captions, 11)
         }
         setContentView(FrameLayout(this).apply {
             addView(voiceArtwork(), FrameLayout.LayoutParams(-1, -1))
