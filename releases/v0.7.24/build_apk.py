@@ -1,4 +1,4 @@
-"""Extend the exact v0.7.21 release with the Gradle-built Portal camera feature."""
+"""Merge the current camera and audio features into the signed v0.7.21 baseline."""
 import argparse
 import hashlib
 import json
@@ -24,6 +24,19 @@ LIBRARIES = {
     ),
 }
 CAMERA_LIBS = ("libimage_processing_util_jni.so", "libsurface_util_jni.so")
+SPEECH_FILES = {"decoder.onnx", "encoder.onnx", "joiner.onnx", "tokens.txt", "gta-names.txt"}
+SHARED_AUDIO_ASSETS = {
+    "gta-spoken-index.bin.gz", "silero_vad.onnx", "zipformer-en.vocab",
+    "ONNX-LICENSE", "SHERPA-LICENSE", "SILERO-LICENSE",
+}
+
+
+def preserve(entry):
+    if entry.startswith("assets/dexopt/") or entry.endswith("/libdraborn_live_mt.so"):
+        return False
+    if entry.startswith("assets/live-audio/"):
+        return entry.removeprefix("assets/live-audio/") in SHARED_AUDIO_ASSETS
+    return True
 
 
 def run(*args, output=False):
@@ -106,7 +119,7 @@ def assemble(work, compiled, output, sdk, emulator):
         fetch(work / filename, f"https://repo.maven.apache.org/maven2/{coordinate}", digest)
     classpath = f"{work / 'dexlib2.jar'}:{work / 'guava.jar'}"
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="camera-delta-", dir=work) as tmp:
+    with tempfile.TemporaryDirectory(prefix="android-delta-", dir=work) as tmp:
         temp = Path(tmp)
         with ZipFile(base) as baseline, ZipFile(compiled) as camera:
             dex_files(baseline, temp / "baseline")
@@ -118,11 +131,12 @@ def assemble(work, compiled, output, sdk, emulator):
             camera_libs = {f"lib/{abi}/{name}" for name in CAMERA_LIBS}
             with ZipFile(temp / "merged.apk", "w", compression=ZIP_DEFLATED, compresslevel=4) as apk:
                 for entry in sorted(application_entries(baseline, ("assets/", "lib/"))):
-                    if not entry.startswith(("assets/dexopt/",)) and (not emulator or not entry.startswith("lib/")):
+                    if preserve(entry) and (not emulator or not entry.startswith("lib/")):
                         copy_entry(baseline, apk, entry)
                 for entry in camera.namelist():
                     if entry.startswith(("res/", "META-INF/")) or entry in ("AndroidManifest.xml", "resources.arsc") \
-                            or entry in camera_libs or emulator and entry.startswith("lib/"):
+                            or entry.startswith("assets/live-voice/") or entry == "assets/live-audio/NOTICE" \
+                            or entry in camera_libs or emulator and entry.startswith("lib/") and preserve(entry):
                         if not re.fullmatch(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", entry, re.I):
                             copy_entry(camera, apk, entry)
                 for dex in sorted((temp / "dex").iterdir()):
@@ -130,13 +144,19 @@ def assemble(work, compiled, output, sdk, emulator):
             run(sdk / "zipalign", "-f", "-P", 16, 4, temp / "merged.apk", temp / "aligned.apk")
             with ZipFile(temp / "aligned.apk") as apk:
                 released = application_entries(baseline, ("assets/",) if emulator else ("assets/", "lib/"))
-                preserved = {entry: digest for entry, digest in released.items() if not entry.startswith("assets/dexopt/")}
+                preserved = {entry: digest for entry, digest in released.items() if preserve(entry)}
                 actual = application_entries(apk, ("assets/", "lib/"))
                 if any(actual.get(entry) != digest for entry, digest in preserved.items()):
                     raise ValueError("Released assets or native libraries changed")
                 if not camera_libs <= actual.keys():
                     raise ValueError("Camera native libraries are missing")
-                print(f"Verified {len(preserved)} released assets and libraries.", flush=True)
+                required = {f"assets/live-voice/{name}" for name in SPEECH_FILES}
+                if not required <= actual.keys() or f"lib/{abi}/libsherpa-onnx-jni.so" not in actual:
+                    raise ValueError("The streaming speech model or runtime is missing")
+                obsolete = actual.keys() - {"assets/live-audio/NOTICE"}
+                if any(not preserve(entry) for entry in obsolete):
+                    raise ValueError("An old live-audio model was packaged")
+                print(f"Verified {len(preserved)} preserved assets and libraries and the new speech model.", flush=True)
         shutil.move(temp / "aligned.apk", output)
 
 

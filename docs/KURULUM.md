@@ -1,10 +1,10 @@
-# DraBornTranslate v0.7.17
+# DraBornTranslate v0.7.31
 
-**Android 10+ · ARM64 · Android sürüm kodu 34**
+**Android 10+ · ARM64 · Android sürüm kodu 49**
 
-[İmzalı APK ve sürüm notları](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.17)
+[İmzalı APK ve sürüm notları](https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.31)
 
-v0.7.17 imzalı APK’yı indir ve mevcut kurulumun üzerine yükle. İlk kurulumda **Oyun paketleri → GTA 6 altyazı paketini indir** yolunu kullan. Paket cihaza kaydedilir. Pakete uyan satırlar yerel tablodan, diğer metinler telefondaki Töz-Çevir modelinden alınır.
+v0.7.31 imzalı APK’yı indir ve mevcut kurulumun üzerine yükle. İlk kurulumda **Oyun paketleri → GTA 6 altyazı paketini indir** yolunu kullan. Paket cihaza kaydedilir. Pakete uyan satırlar yerel tablodan, diğer metinler telefondaki Töz-Çevir modelinden alınır.
 
 ## PS5 ve TV
 
@@ -23,6 +23,14 @@ PS5’te ikinci Remote Play oturumu kabul edilmezse ana ekrandaki **Telefonda oy
 4. Telefonu yanında ikinci ekran olarak kullanabilirsin. Portal yan paneli, PS5’in Game Base bağlantısını açmasına ve **Yana Sabitle** seçeneğini göstermesine bağlıdır. Uygulamadaki panel testinde bu seçenek doğrulanabilir.
 
 [PlayStation App Paylaşımlı Ekran](https://www.playstation.com/tr-tr/support/games/playstation-app-features/) · [PS Portal Uzaktan Oynama](https://www.playstation.com/tr-tr/support/hardware/playstation-remote-play-on-psportal/)
+
+## Portal mikrofonuyla canlı altyazı
+
+1. Ana ekranda **Canlı Ses Çevirisi**’ni aç.
+2. **Yapay zekâ çeviri motoru** bölümünde **GTA 6** veya **Töz-Çevir-1** seç.
+3. **Canlı Çeviriyi Başlat** düğmesine dokun ve mikrofon iznini ver. Türkçe altyazı telefon ekranında görünür.
+
+GTA 6 motoru, konuşma güvenilir biçimde eşleştiğinde arşivdeki Türkçe altyazıyı ve görev adını gösterir. Diğer konuşmaları, kamera ekranıyla ortak Töz motoru çevirir.
 
 ## GTA 6 profili
 
@@ -46,7 +54,7 @@ PS5’te ikinci Remote Play oturumu kabul edilmezse ana ekrandaki **Telefonda oy
 3. Oyun penceresinin bağlantısını aynı Wi-Fi’daki bir bilgisayarda ayrı bir Chrome veya Edge penceresinde aç.
 4. Bilgisayarda Capiche’yi aç ve DraBornTranslate oyun penceresini paylaş. Altyazı alanını işaretleyip dublajı başlat. Oyun penceresini simge durumuna küçültme. [Capiche](https://capiche.gg/tr)
 
-Telefon yalnızca konsol görüntüsünü yerel ağa verir. **Oyun penceresini durdur** düğmesi veya konsol bağlantısının kapanması paylaşılan adresi kapatır. **Capiche’ye bağış yap** düğmesi geliştiricinin destek bağlantısını açar.
+Telefon yalnızca konsol görüntüsünü yerel ağa verir. **Oyun penceresini durdur** düğmesi veya konsol bağlantısının kapanması paylaşılan adresi kapatır. **DrabornEagle Bağış yap** düğmesi DrabornEagle’ın destek sayfasını açar. [Buy Me a Coffee](https://buymeacoffee.com/draborneagle)
 
 ## Altyazı ve Görsel Çeviri
 

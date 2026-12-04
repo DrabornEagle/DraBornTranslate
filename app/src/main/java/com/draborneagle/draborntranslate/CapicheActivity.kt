@@ -14,6 +14,7 @@ import com.gametranslator.gametranslator_mobile.Engine
 import java.io.IOException
 
 private const val CAPICHE = "https://capiche.gg/tr"
+internal const val DRABORN_DONATION_URL = "https://buymeacoffee.com/draborneagle"
 
 class CapicheActivity : Activity() {
     private lateinit var status: TextView
@@ -28,7 +29,7 @@ class CapicheActivity : Activity() {
         content.addBelow(miamiHero("Türkçe dublaj", "GTA 6 altyazılarını seslendiren Capiche’yi bilgisayar tarayıcısında aç.", Miami.coral))
         content.addBelow(actionRow(
             press("Capiche’yi aç", Miami.coral) { openBrowserLink(CAPICHE) },
-            press("Capiche’ye bağış yap") { openBrowserLink("$CAPICHE#supportBar") },
+            press("DrabornEagle Bağış yap") { openBrowserLink(DRABORN_DONATION_URL) },
         ), 12)
         val window = miamiSection(
             "Oyun penceresi",

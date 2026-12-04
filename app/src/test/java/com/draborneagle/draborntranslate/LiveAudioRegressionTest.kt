@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package com.draborneagle.draborntranslate
 
-import com.draborneagle.draborntranslate.liveaudio.ContextTranslation
-import com.draborneagle.draborntranslate.liveaudio.DialogueEvidence
+import com.draborneagle.draborntranslate.camera.CameraCaption
+import com.draborneagle.draborntranslate.camera.CameraScene
+import com.draborneagle.draborntranslate.camera.CameraSceneIdentity
+import com.draborneagle.draborntranslate.camera.CameraSceneIndex
+import com.draborneagle.draborntranslate.camera.CameraSceneLine
+import com.draborneagle.draborntranslate.liveaudio.AudioTranslationSession
+import com.draborneagle.draborntranslate.liveaudio.AudioTranslationUpdate
 import com.draborneagle.draborntranslate.liveaudio.LiveLanguage
 import com.draborneagle.draborntranslate.liveaudio.LiveMeaning
-import com.draborneagle.draborntranslate.liveaudio.LiveMode
-import com.draborneagle.draborntranslate.liveaudio.SpokenUtterances
-import com.draborneagle.draborntranslate.liveaudio.SpeechEvidence
-import com.draborneagle.draborntranslate.liveaudio.liveCaptionReadingMs
+import com.draborneagle.draborntranslate.liveaudio.MissionSpeech
+import com.draborneagle.draborntranslate.liveaudio.MissionSpeechIndex
+import com.draborneagle.draborntranslate.liveaudio.PortalSpeechRecognizer
+import com.draborneagle.draborntranslate.liveaudio.SpokenLine
+import com.gametranslator.gametranslator_mobile.core.PackKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,122 +22,84 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveAudioRegressionTest {
-    @Test fun lowLevelSpeechCanOpenAndSustainAStream() {
-        assertTrue(SpeechEvidence.audible(.35f, -54f, -61f, continuing = false))
-        assertTrue(SpeechEvidence.audible(.24f, -53f, -60f, continuing = true))
-        assertFalse(SpeechEvidence.audible(.18f, -44f, -45f, continuing = false))
-        assertFalse(SpeechEvidence.audible(.52f, -80f, -84f, continuing = false))
+    @Test fun hashedDialogueFindsAMissionDespiteDifferentContractions() {
+        val first = 451L
+        val second = 452L
+        val scene = scene("harbor", "Limana dönüş",
+            first to "Rey: Bu gece eski limana geri döneceğiz.",
+            second to "Rey: Fenerin yanında bekle.")
+        val fingerprints = mapOf(
+            first to words("We're going back to the old harbor tonight."),
+            second to words("Wait by the lighthouse."),
+        )
+        val tracker = MissionSpeech(MissionSpeechIndex(CameraSceneIndex(listOf(scene)), fingerprints))
+        val match = tracker.observe("Um, we are going back to the old harbor tonight.", 4_000L)
+        assertEquals("Limana dönüş", match?.identity?.missionName)
+        assertEquals("Rey: Bu gece eski limana geri döneceğiz.", match?.turkish)
+        assertEquals("Rey: Fenerin yanında bekle.", tracker.observe("Wait by the lighthouse.", 5_000L)?.turkish)
+        assertNull(tracker.observe("There is a party across town.", 7_000L))
+        assertNull(tracker.active(41_000L))
     }
 
-    @Test fun aSoftSentenceCanPassWithoutTaggingAMission() {
-        assertTrue(SpeechEvidence.recognized("We gotta go", .49f, 8, 0, .53f))
-        assertFalse(SpeechEvidence.mayUpdateMission(.49f, 0, .53f))
+    @Test fun sharedLinesNeedASecondDistinctClue() {
+        val shared = requireNotNull(PackKey.keyNumber("We can leave the old ferry after midnight."))
+        val first = requireNotNull(PackKey.keyNumber("Look for the blue cabin across the river."))
+        val second = requireNotNull(PackKey.keyNumber("The door is already open."))
+        val scenes = listOf(
+            scene("north", "Kuzey", shared to "Eski feribottan gece yarısından sonra ayrılabiliriz.",
+                first to "Nehrin karşısındaki mavi kulübeyi ara."),
+            scene("south", "Güney", shared to "Eski feribottan gece yarısından sonra ayrılabiliriz.",
+                second to "Kapı zaten açık."),
+        )
+        val tracker = MissionSpeech(MissionSpeechIndex(CameraSceneIndex(scenes), emptyMap()))
+        assertNull(tracker.observe("We can leave the old ferry after midnight.", 4_000))
+        assertNull(tracker.active(4_200))
+        assertEquals("Güney", tracker.observe("The door is already open.", 5_000)?.identity?.missionName)
     }
 
-    @Test fun shortSpeechSurvivesWhileWeakNoiseDoesNotBecomeAWord() {
-        assertTrue(SpeechEvidence.recognized("Wait", .64f, 3, 0, .53f))
-        assertFalse(SpeechEvidence.recognized("Wait", .40f, 7, 0, .43f))
-        assertNull(LiveLanguage.clean("[Music]"))
+    @Test fun newestSubtitleCancelsOldInferenceAndReceivesRecentDialogue() {
+        var clock = 2_500L
+        val submitted = ArrayList<Triple<TranslationInput, () -> Boolean, (TranslationReply) -> Unit>>()
+        val outputs = ArrayList<AudioTranslationUpdate>()
+        val session = AudioTranslationSession({ clock }, { input, current, done ->
+            submitted.add(Triple(input, current, done))
+        }, { outputs.add(it) })
+        session.heard(SpokenLine("Can you drive?", 500, 2_050))
+        clock = 3_700L
+        session.heard(SpokenLine("I can.", 2_800, 3_350))
+        assertFalse(submitted.first().second())
+        assertEquals("Can you drive?", submitted.last().first.previousSubtitle)
+        submitted.first().third(TranslationReply("Sürebilir misin?"))
+        assertNull(outputs.last().subtitle)
+        submitted.last().third(TranslationReply("Sürebilirim."))
+        assertEquals("Sürebilirim.", outputs.last().subtitle?.turkish)
+        assertEquals(350L, outputs.last().subtitle?.latencyMs)
+        session.reset()
+        assertFalse(submitted.last().second())
     }
 
-    @Test fun slangAndMissingApostrophesRetainMeaning() {
-        val engine = ContextTranslation(LiveMode.BALANCED) { _, _ -> error("Expected a direct dialogue match") }
-        val english = requireNotNull(LiveLanguage.clean("DON T BULLSHIT ME"))
-        assertEquals("Don't bullshit me", english)
-        assertEquals("Bana palavra sıkma.", engine.translate(english, null, 0L))
-        assertEquals("İyi misin?", engine.translate("You good", null, 0L))
-        assertEquals("Gaza bas!", engine.translate("Floor it", null, 0L))
-        assertEquals("Arkamı kollayacaksın, değil mi?", engine.translate("You got my back", null, 0L))
-        assertEquals("Bunun için başımızı belaya sokmaya değmez.",
-            engine.translate(requireNotNull(LiveLanguage.clean("THIS AINT WORTH THE TROUBLE")), null, 0L))
+    @Test fun archivedSubtitleSkipsInference() {
+        val source = "Take the next ferry after sunrise."
+        val key = requireNotNull(PackKey.keyNumber(source))
+        val archive = scene("ferry", "Feribot", key to "Güneş doğunca bir sonraki feribota bin.")
+        val subtitles = ArrayList<AudioTranslationUpdate>()
+        val session = AudioTranslationSession({ 2_100L }, { _, _, _ -> error("Unexpected inference") },
+            { subtitles.add(it) })
+        session.missions = MissionSpeech(MissionSpeechIndex(CameraSceneIndex(listOf(archive)), emptyMap()))
+        session.heard(SpokenLine(source, 600, 1_700))
+        assertTrue(subtitles.single().subtitle?.fromArchive == true)
+        assertEquals("Feribot", subtitles.single().mission?.missionName)
     }
 
-    @Test fun pursuitContextExpiresBeforeAnUnrelatedScene() {
-        val engine = ContextTranslation(LiveMode.BALANCED) { _, _ -> error("Expected a direct dialogue match") }
-        engine.remember("The cops are closing in.", 2000L)
-        assertEquals("Polis peşimize düştü.", engine.translate("We got heat on us", null, 2500L))
-        assertEquals("Peşimizdeler.", engine.translate("We got heat on us", null, 20_000L))
+    @Test fun punctuationPreservesExplicitQuestions() {
+        assertEquals("Did you see the ferry?", PortalSpeechRecognizer.punctuate("Did you see the ferry"))
+        assertEquals("I saw the ferry.", PortalSpeechRecognizer.punctuate("I saw the ferry"))
     }
 
-    @Test fun ambiguousGamePhrasesAreClarifiedBeforeInference() {
-        val inputs = mutableListOf<String>()
-        val engine = ContextTranslation(LiveMode.BALANCED) { text, _ -> inputs.add(text); "Çeviri." }
-        engine.translate("They charged me 500 bucks, not 50.", null, 0L)
-        engine.translate("Can we still cut through the back alley?", null, 1000L)
-        engine.translate("The guard is on his way.", "Cezaevi", 2000L)
-        assertTrue(inputs[0].contains("made me pay 500"))
-        assertTrue(inputs[0].contains("not 50"))
-        assertTrue(inputs[1].contains("go through the back alley"))
-        assertFalse(inputs[2].contains("security guard"))
-    }
-
-    @Test fun balancedUsesTheQualityDecoderAndNormalLinesReuseTheCache() {
-        val widths = mutableListOf<Int>()
-        val engine = ContextTranslation(LiveMode.BALANCED) { _, width ->
-            widths.add(width)
-            "Otoparkın yanında dur."
-        }
-        assertEquals("Otoparkın yanında dur.", engine.translate("Stop beside the parking lot", null, 0L))
-        engine.remember("I am already here.", 1000L)
-        engine.translate("Stop beside the parking lot", null, 2000L)
-        engine.translate("Stop beside the parking lot", null, 3000L)
-        assertEquals(listOf(3), widths)
-        assertTrue(liveCaptionReadingMs(8) < liveCaptionReadingMs(50))
-    }
-
-    @Test fun aNearArchiveMatchCannotSwapTheActionOrItsDirection() {
-        fun words(s: String) = LiveLanguage.tokenKeys(LiveLanguage.matchingKey(s))
-        val original = words("Wait for Raul at the corner then turn left when you see the truck")
-        assertTrue(DialogueEvidence.sameArchiveWords(original,
-            words("Wait for Raul at the corner um then turn left when you see the truck")))
-        assertFalse(DialogueEvidence.sameArchiveWords(original,
-            words("Wait for Raul at the corner then turn right when you see the truck")))
-        assertFalse(DialogueEvidence.sameArchiveWords(original,
-            words("Wait for Jason at the corner then turn left when you see the truck")))
-        assertFalse(DialogueEvidence.sameArchiveWords(original,
-            words("Wait for Raul at the corner then don't turn left when you see the truck")))
-    }
-
-    @Test fun aCutCommandWaitsForItsObject() {
-        val words = SpokenUtterances()
-        assertNull(words.accept("Don't go through the", 1000L, 2200L, overlaps = false, cut = true))
-        val joined = checkNotNull(words.accept("Through the front door", 2250L, 3010L, overlaps = true, cut = false))
-        assertEquals("Don't go through the front door", joined.text)
-        assertEquals(1000L, joined.startMs)
-        assertTrue(joined.joined)
-        assertTrue(DialogueEvidence.brokenStart("T in the car", "T"))
-        assertFalse(DialogueEvidence.brokenStart("B team is ready", " B"))
-    }
-
-    @Test fun aStaleIncompleteSentenceNeverUsesTheNextSpeaker() {
-        val words = SpokenUtterances()
-        assertNull(words.accept("I want the", 0L, 1200L, overlaps = false, cut = false))
-        words.expire(3100L, speaking = false)
-        assertEquals(1, words.takeRejected())
-        val next = checkNotNull(words.accept("Stay here", 3900L, 4450L, overlaps = false, cut = false))
-        assertEquals("Stay here", next.text)
-        assertFalse(next.joined)
-    }
-
-    @Test fun punctuationRestorationCannotInventRecognizedWords() {
-        val sent = mutableListOf<String>()
-        val engine = ContextTranslation(LiveMode.BALANCED, { "Give Raul the keys." }) { text, _ ->
-            sent.add(text)
-            "Para burada kaldı."
-        }
-        assertEquals("Para burada kaldı.", engine.translate("The money stayed here", null, 0L))
-        assertEquals("The money stayed here.", sent.single())
-    }
-
-    @Test fun speakerContextDistinguishesDecliningADrinkAndGettingDown() {
-        val refuser = ContextTranslation(LiveMode.BALANCED) { _, _ -> error("Expected a contextual translation") }
-        refuser.remember("Want another beer?", 1000L)
-        assertEquals("Sağ ol, gerek yok.", refuser.translate("I'm good", null, 1450L))
-        refuser.remember("There's a ladder from the balcony.", 3000L)
-        assertEquals("Aşağı in.", refuser.translate("Get down", null, 3450L))
-        refuser.remember("They're shooting at us.", 5100L)
-        assertEquals("Yere yat!", refuser.translate("Get down", null, 5700L))
-    }
+    private fun words(text: String) = LiveLanguage.tokenKeys(LiveLanguage.matchingKey(text))
+    private fun scene(id: String, title: String, vararg lines: Pair<Long, String>) =
+        CameraScene.from(CameraSceneIdentity(id, "start", title, "İskele", false),
+            lines.map { (key, tr) -> CameraSceneLine(key, CameraCaption(tr, "")) })
 
     @Test fun conflictingNumbersNamesDirectionsAndInstructionsAreRejected() {
         val exchange = LiveMeaning("Raul paid Jason 500 bucks, not 50.")

@@ -39,6 +39,9 @@ internal object CameraSceneArchive {
     }
 
     @Synchronized
+    fun forLiveAudio(context: Context) = reference(context).let { CameraSceneIndex(it.scenes, it.unplacedKeys) }
+
+    @Synchronized
     fun install(context: Context, uri: Uri): CameraSceneIndex {
         val pending = File.createTempFile("camera-timings-", ".part", context.filesDir)
         try {

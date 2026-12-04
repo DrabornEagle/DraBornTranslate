@@ -39,8 +39,8 @@ android {
         applicationId 'com.draborneagle.draborntranslate.v5'
         minSdk 29
         targetSdk 35
-        versionCode 48
-        versionName '0.7.30'
+        versionCode 49
+        versionName '0.7.31'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk { abiFilters targetAbi }
         if (withPs5) {
@@ -150,5 +150,4 @@ String sha256(InputStream stream) {
 
 tasks.named('preBuild').configure { dependsOn(prepareTozModel, prepareMissionCatalog) }
 
-apply from: rootProject.file('releases/v0.7.18/live-audio.gradle')
-apply from: rootProject.file('releases/v0.7.21/live-mt.gradle')
+apply from: rootProject.file('releases/v0.7.31/live-speech.gradle')

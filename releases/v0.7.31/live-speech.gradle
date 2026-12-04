@@ -1,0 +1,99 @@
+import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+def runtimeSpec = rootProject.file('releases/v0.7.18/runtime.json')
+def baselineSpec = rootProject.file('releases/v0.7.21/runtime-base.json')
+def modelSpec = rootProject.file('releases/v0.7.31/speech-model.json')
+def parser = new JsonSlurper()
+def runtime = parser.parse(runtimeSpec)
+def models = parser.parse(modelSpec)
+def pinned = models + [
+    'sherpa.aar': runtime['sherpa.aar'],
+    'silero_vad.onnx': runtime['silero_vad.onnx'],
+    'base.apk': parser.parse(baselineSpec),
+]
+def output = layout.buildDirectory.dir('generated/live-speech')
+def overrides = providers.gradleProperty('liveAudioRuntimeDir').orNull
+def target = providers.gradleProperty('targetAbi').getOrElse('arm64-v8a')
+
+def prepare = tasks.register('prepareLiveSpeech') {
+    inputs.files(runtimeSpec, baselineSpec, modelSpec)
+    inputs.property('targetAbi', target)
+    if (overrides != null) inputs.dir(file(overrides))
+    outputs.dir(output)
+    doLast {
+        def cache = layout.buildDirectory.dir('live-speech-cache').get().asFile
+        cache.mkdirs()
+        def digest = { File source ->
+            def sha = MessageDigest.getInstance('SHA-256')
+            source.withInputStream { stream ->
+                byte[] buffer = new byte[131072]
+                int n
+                while ((n = stream.read(buffer)) != -1) sha.update(buffer, 0, n)
+            }
+            sha.digest().encodeHex().toString()
+        }
+        pinned.each { name, record ->
+            def file = new File(cache, name)
+            if (file.isFile() && digest(file) == record.sha256) return
+            def temporary = new File(cache, name + '.part')
+            try {
+                if (overrides != null) {
+                    Files.copy(new File(project.file(overrides), name).toPath(), temporary.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING)
+                } else {
+                    def connection = URI.create(record.url).toURL().openConnection()
+                    connection.connectTimeout = 30000
+                    connection.readTimeout = 120000
+                    connection.inputStream.withCloseable { input ->
+                        temporary.withOutputStream { input.transferTo(it) }
+                    }
+                }
+                if (digest(temporary) != record.sha256) throw new GradleException('SHA-256 mismatch: ' + name)
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temporary.delete()
+            }
+        }
+        def root = output.get().asFile
+        delete(root)
+        def write = { relative, InputStream stream ->
+            def file = new File(root, relative)
+            file.parentFile.mkdirs()
+            stream.withCloseable { Files.copy(it, file.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+        }
+        models.keySet().each { name ->
+            def path = name == 'speech.wav' ? 'test-assets/live-voice/' : 'assets/live-voice/'
+            write(path + name, new File(cache, name).newInputStream())
+        }
+        write('assets/live-audio/silero_vad.onnx', new File(cache, 'silero_vad.onnx').newInputStream())
+        new ZipFile(new File(cache, 'sherpa.aar')).withCloseable { archive ->
+            write('sherpa-classes.jar', archive.getInputStream(archive.getEntry('classes.jar')))
+            // The statically linked JNI avoids a second ONNX Runtime competing with the one Töz uses.
+            def jni = "jni/${target}/libsherpa-onnx-jni.so"
+            write(jni, archive.getInputStream(archive.getEntry(jni)))
+        }
+        new ZipFile(new File(cache, 'base.apk')).withCloseable { apk ->
+            apk.entries().each { entry ->
+                def path = entry.name
+                if (entry.isDirectory()) return
+                if (path.startsWith('assets/capture-asr/') || path.startsWith('assets/gta-character-portraits/') ||
+                    path in ['assets/character-portraits.json', 'assets/live-audio/gta-spoken-index.bin.gz'] ||
+                    path.startsWith('assets/gta-6-personal-conversations-') && path.endsWith('.zip')) {
+                    write(path, apk.getInputStream(entry))
+                } else if (target == 'arm64-v8a' && path == 'lib/arm64-v8a/libdraborn_whisper.so') {
+                    write('jni/' + path.substring(4), apk.getInputStream(entry))
+                }
+            }
+        }
+    }
+}
+
+android.sourceSets.main.assets.srcDir(output.get().dir('assets').asFile)
+android.sourceSets.androidTest.assets.srcDir(output.get().dir('test-assets').asFile)
+android.sourceSets.main.jniLibs.srcDir(output.get().dir('jni').asFile)
+dependencies.add('implementation', files(output.map { it.file('sherpa-classes.jar') }).builtBy(prepare))
+tasks.named('preBuild').configure { dependsOn(prepare) }

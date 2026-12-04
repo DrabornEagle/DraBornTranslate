@@ -51,8 +51,6 @@
         <activity android:name=".MainActivity" android:exported="false" />
         <activity android:name=".camera.PortalCameraActivity" android:exported="false" />
         <activity android:name=".liveaudio.LiveAudioActivity" android:exported="false" />
-        <activity android:name=".liveaudio.LiveModelsActivity" android:exported="false" />
-        <activity android:name=".liveaudio.LiveHistoryActivity" android:exported="false" />
         <service android:name=".liveaudio.LiveAudioService" android:exported="false"
             android:foregroundServiceType="microphone" />
         <activity

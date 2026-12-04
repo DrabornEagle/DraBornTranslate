@@ -68,7 +68,7 @@ internal data class CameraScenePosition(val scene: CameraScene, val ordinal: Int
 }
 
 internal class CameraSceneIndex(
-    scenes: List<CameraScene>,
+    val scenes: List<CameraScene>,
     private val unplacedKeys: Set<Long> = emptySet(),
 ) {
     private val byKey = scenes.flatMap { scene ->

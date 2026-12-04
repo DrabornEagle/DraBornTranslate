@@ -48,9 +48,8 @@ import com.draborneagle.draborntranslate.camera.CameraScenePlayback
 import com.draborneagle.draborntranslate.camera.cameraCaptionDockHeight
 import com.draborneagle.draborntranslate.camera.cameraPreviewRotation
 import com.draborneagle.draborntranslate.camera.cameraSubtitlePixels
-import com.draborneagle.draborntranslate.liveaudio.DialoguePunctuation
+import com.draborneagle.draborntranslate.liveaudio.AudioEngine
 import com.draborneagle.draborntranslate.liveaudio.LiveAudioActivity
-import com.draborneagle.draborntranslate.liveaudio.LiveLanguage
 import com.gametranslator.gametranslator_mobile.ConsoleStudioActivity
 import com.gametranslator.gametranslator_mobile.Store
 import com.gametranslator.gametranslator_mobile.core.PackKey
@@ -96,20 +95,26 @@ class ScreenNavigationTest {
     }
 
     @Test
-    fun liveAudioDashboardOpensFromHomeAndShowsLatencyDiagnostics() {
-        ActivityScenario.launch(HomeActivity::class.java).use {
-            waitFor { resumed() is HomeActivity }
-            click("Canlı Ses Çevirisi")
-            waitFor { resumed() is LiveAudioActivity && hasText("Canlı Çeviriyi Başlat") }
-            assertTrue(hasText("Son altyazı · —"))
-            click("Teknik bilgileri göster")
-            waitFor {
-                resumed()?.window?.decorView?.findChild { view ->
-                    view is TextView && view.text.contains("Algılanan ifadeler · 0") &&
-                        view.text.contains("Atlanan gecikmiş ifadeler · 0")
-                } != null
+    fun liveAudioOpensFromHomeAndRemembersTheGtaEngine() {
+        val previous = AudioEngine.selected(app)
+        AudioEngine.select(app, AudioEngine.TOZ)
+        try {
+            ActivityScenario.launch(HomeActivity::class.java).use {
+                waitFor { resumed() is HomeActivity }
+                click("Canlı Ses Çevirisi")
+                waitFor { resumed() is LiveAudioActivity && hasText("Canlı Çeviriyi Başlat") }
+                assertTrue(hasText("Yapay zekâ çeviri motoru"))
+                assertTrue(hasText("Telefon mikrofonu"))
+                assertTrue(hasText("Töz-Çevir-1"))
+                click("GTA 6")
+                waitFor { hasText("Otomatik görev algılama") }
+                assertEquals(AudioEngine.GTA, AudioEngine.selected(app))
+                onMain { resumed()?.recreate() }
+                waitFor { resumed() is LiveAudioActivity && hasText("Otomatik görev algılama") }
+                onMain { resumed()?.finish() }
             }
-            onMain { resumed()?.finish() }
+        } finally {
+            AudioEngine.select(app, previous)
         }
     }
 
@@ -387,16 +392,6 @@ class ScreenNavigationTest {
         } finally {
             detector.close()
             frame.recycle()
-        }
-    }
-
-    @Test
-    fun packagedPunctuationModelRestoresAnEnglishSentenceBoundary() {
-        val spoken = "we're not here to hurt you we just need to know who hired you"
-        DialoguePunctuation(app).use { punctuation ->
-            val restored = punctuation.restore(spoken)
-            assertEquals(LiveLanguage.key(spoken), LiveLanguage.key(restored))
-            assertTrue(restored.contains("you. We just need"))
         }
     }
 
@@ -839,7 +834,7 @@ class ScreenNavigationTest {
     @Test
     fun capicheShowsBrowserActionsAndWaitsForTheConsoleBeforeSharing() {
         ActivityScenario.launch(CapicheActivity::class.java).use {
-            waitFor { resumed() is CapicheActivity && hasText("Capiche’yi aç") && hasText("Capiche’ye bağış yap") }
+            waitFor { resumed() is CapicheActivity && hasText("Capiche’yi aç") && hasText("DrabornEagle Bağış yap") }
             onMain {
                 val screen = checkNotNull(resumed()?.window?.decorView)
                 val window = checkNotNull(screen.findChild { it is TextView && it.text == "Oyun penceresini paylaş" })

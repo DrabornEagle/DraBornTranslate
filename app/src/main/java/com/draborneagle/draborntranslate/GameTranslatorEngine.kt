@@ -72,7 +72,18 @@ internal class GameTranslatorEngine(
         }
     }
 
-    fun translateCamera(input: TranslationInput, current: () -> Boolean, done: (TranslationReply) -> Unit) {
+    fun translateCamera(input: TranslationInput, current: () -> Boolean, done: (TranslationReply) -> Unit) =
+        translateLive(input, speech = false, current, done)
+
+    fun translateSpeech(input: TranslationInput, current: () -> Boolean, done: (TranslationReply) -> Unit) =
+        translateLive(input, speech = true, current, done)
+
+    private fun translateLive(
+        input: TranslationInput,
+        speech: Boolean,
+        current: () -> Boolean,
+        done: (TranslationReply) -> Unit,
+    ) {
         fun wanted() = !closed && current()
         fun complete(reply: TranslationReply = TranslationReply()) {
             main.post { if (!closed) done(reply) }
@@ -82,26 +93,26 @@ internal class GameTranslatorEngine(
                 complete()
                 return@execute
             }
-            val source = if (input.readingArea == ReadingArea.SUBTITLES) cameraSpeakers.repair(input.text) else input.text
+            val source = if (!speech && input.readingArea == ReadingArea.SUBTITLES) cameraSpeakers.repair(input.text) else input.text
             val needsContext = !input.previousSubtitle.isNullOrBlank() && DialogueContext.mightNeedPrevious(source)
             val hud = if (input.readingArea == ReadingArea.GAME_TEXT) UiPrompts.translate(source) else null
             if (hud != null) {
                 complete(TranslationReply(text = hud))
                 return@execute
             }
-            val library = ImportedGamePack.library(app, profile)
-            val match = if (needsContext) null else runCatching {
+            val library = runCatching { ImportedGamePack.library(app, profile) }.getOrNull()
+            val match = if (needsContext || library == null) null else runCatching {
                 val exact = exactPack(library, source)?.takeIf { cameraTranslationMatches(source, it.text) }
-                exact ?: if (input.readingArea == ReadingArea.SUBTITLES && TextMatch.normalize(source).count { it == ' ' } >= 3) {
+                exact ?: if (!speech && input.readingArea == ReadingArea.SUBTITLES && TextMatch.normalize(source).count { it == ' ' } >= 3) {
                     PackTranslation.match(library, source)?.takeIf { cameraTranslationMatches(source, it.text) }
                 } else null
             }.getOrNull()
             if (match != null) {
                 complete(TranslationReply(Gta6Profile.localizeSpeaker(match.text), fromPack = true,
-                    packId = match.packId ?: library.searchScope))
+                    packId = match.packId ?: library?.searchScope))
                 return@execute
             }
-            submit(priority = if (input.readingArea == ReadingArea.SUBTITLES) 0 else 1) {
+            submit(priority = if (speech) -1 else if (input.readingArea == ReadingArea.SUBTITLES) 0 else 1) {
                 if (!wanted()) {
                     complete()
                     return@submit
@@ -110,7 +121,7 @@ internal class GameTranslatorEngine(
                     val pipeline = GameTranslationPipeline(
                         packLookup = { text ->
                             if (needsContext && DialogueContext.mightNeedPrevious(text)) null
-                            else exactPack(library, text)?.takeIf { cameraTranslationMatches(text, it.text) }
+                            else library?.let { exactPack(it, text) }?.takeIf { cameraTranslationMatches(text, it.text) }
                         },
                         model = { text ->
                             if (!wanted()) null else {
@@ -123,7 +134,7 @@ internal class GameTranslatorEngine(
                         ?.takeIf { cameraTranslationMatches(source, it) }
                         ?.let(Gta6Profile::localizeSpeaker)
                     TranslationReply(text = translated)
-                }.onFailure { Log.w(TAG, "Kamera metni çevrilemedi", it) }.getOrDefault(TranslationReply())
+                }.onFailure { Log.w(TAG, "Canlı altyazı çevrilemedi", it) }.getOrDefault(TranslationReply())
                 complete(reply)
             }
         }
@@ -182,29 +193,6 @@ internal class GameTranslatorEngine(
             val work = FutureTask(Callable { model(context.applicationContext).translate(text) })
             submit(0) { work.run() }
             return runCatching { work.get(15, TimeUnit.SECONDS) }.getOrElse {
-                work.cancel(false)
-                null
-            }
-        }
-
-        internal fun liveConsoleTranslation(context: Context, text: String, beamWidth: Int, budgetMs: Long): String? {
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs)
-            val work = FutureTask(Callable {
-                val meaning = LiveMeaning(text, preserveNames = false)
-                if (System.nanoTime() >= deadline) null else model(context.applicationContext)
-                    .translateDialogue(text, beamWidth, meaning::accepts) {
-                    System.nanoTime() >= deadline
-                }
-            })
-            // Share the loaded ONNX sessions without queuing subtitles behind pending OCR work.
-            submit(-1) { work.run() }
-            return try {
-                work.get(budgetMs, TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) {
-                work.cancel(false)
-                Thread.currentThread().interrupt()
-                null
-            } catch (_: java.util.concurrent.TimeoutException) {
                 work.cancel(false)
                 null
             }

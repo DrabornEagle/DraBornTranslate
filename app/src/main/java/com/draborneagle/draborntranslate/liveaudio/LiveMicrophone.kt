@@ -15,7 +15,6 @@ import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.sqrt
@@ -42,18 +41,13 @@ internal fun rms(samples: FloatArray): Float {
 internal fun decibels(rms: Float) = (20 * log10(rms.coerceAtLeast(0.00001f))).coerceAtLeast(-90f)
 
 internal object MicSources {
-    fun candidates(context: Context, preferred: Int? = null): List<Int> {
+    fun candidates(context: Context): List<Int> {
         val audio = context.getSystemService(AudioManager::class.java)
         val raw = audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED).equals("true", true)
-        return listOfNotNull(preferred, AudioSource.VOICE_RECOGNITION,
+        return listOfNotNull(AudioSource.VOICE_RECOGNITION,
             AudioSource.UNPROCESSED.takeIf { raw }, AudioSource.MIC).distinct()
     }
 
-    fun label(source: Int) = when (source) {
-        AudioSource.UNPROCESSED -> "Ham mikrofon"
-        AudioSource.VOICE_RECOGNITION -> "Konuşma tanıma"
-        else -> "Telefon mikrofonu"
-    }
 }
 
 internal class LiveMicrophone(
@@ -61,7 +55,6 @@ internal class LiveMicrophone(
     private val onStatus: (Int?, String) -> Unit,
 ) : AutoCloseable {
     private val ended = AtomicBoolean()
-    private val losses = AtomicLong()
     private val recordingLock = Any()
     private val audio = context.getSystemService(AudioManager::class.java)
     private var recording: AudioRecord? = null
@@ -69,17 +62,16 @@ internal class LiveMicrophone(
     private var sequence = 0L
     private var thread: Thread? = null
     private val queue = ArrayBlockingQueue<MicFrame>(24)
-    val lostFrames: Long get() = losses.get()
 
-    fun start(source: Int?) {
-        thread = Thread({ record(source) }, "DraBorn-microphone").also { it.start() }
+    fun start() {
+        thread = Thread(::record, "DraBorn-microphone").also { it.start() }
     }
 
     fun next() = queue.poll(150, TimeUnit.MILLISECONDS)
 
-    private fun record(preferred: Int?) {
+    private fun record() {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
-        val sources = MicSources.candidates(context, preferred)
+        val sources = MicSources.candidates(context)
         var used = 0
         while (!ended.get()) {
             var current: AudioRecord? = null
@@ -158,7 +150,6 @@ internal class LiveMicrophone(
                     val capturedAt = timestamp.nanoTime / 1_000_000 + bootDelta
                     val ahead = timestamp.framePosition - consumed
                     if (ahead > input.bufferSizeInFrames + captureSize * 2L) {
-                        losses.addAndGet((ahead / captureSize).coerceAtLeast(1))
                         throw IOException("Mikrofon tamponu yenileniyor.")
                     }
                     val start = capturedAt - timestamp.framePosition * 1000 / rate
@@ -174,12 +165,12 @@ internal class LiveMicrophone(
 
     private fun offer(frame: MicFrame) {
         if (queue.offer(frame)) return
-        if (queue.poll() != null) losses.incrementAndGet()
+        queue.poll()
         queue.offer(frame)
     }
 
     @SuppressLint("MissingPermission")
-    fun open(sources: List<Int>): AudioRecord? {
+    private fun open(sources: List<Int>): AudioRecord? {
         for (source in sources) for (rate in intArrayOf(16_000, 48_000)) {
             if (ended.get()) return null
             val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -220,7 +211,7 @@ internal class LiveMicrophone(
         return null
     }
 
-    fun release(input: AudioRecord?) {
+    private fun release(input: AudioRecord?) {
         if (input == null) return
         synchronized(recordingLock) {
             if (recording === input) recording = null
@@ -228,9 +219,6 @@ internal class LiveMicrophone(
             input.release()
         }
     }
-
-    fun interrupted(input: AudioRecord): Boolean = input.activeRecordingConfiguration?.isClientSilenced == true ||
-        input.routedDevice?.let { it.type != AudioDeviceInfo.TYPE_BUILTIN_MIC } == true
 
     override fun close() {
         ended.set(true)

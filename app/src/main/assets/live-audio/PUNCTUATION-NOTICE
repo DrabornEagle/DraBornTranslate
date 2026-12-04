@@ -1,8 +1,0 @@
-Edge-Punct-Casing English CNN-BiLSTM punctuation and casing model.
-Original project and model by Jian You and Edge-Punct-Casing contributors.
-https://github.com/frankyoujian/Edge-Punct-Casing
-https://huggingface.co/frankyoujian/Edge-Punct-Casing
-
-ONNX conversion and INT8 distribution by sherpa-onnx contributors.
-https://github.com/k2-fsa/sherpa-onnx/releases/tag/punctuation-models
-Apache License 2.0. See SHERPA-LICENSE in this directory.

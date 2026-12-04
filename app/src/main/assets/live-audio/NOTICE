@@ -1,9 +1,8 @@
 DraBornTranslate Canlı Ses Çevirisi copyright 2026 DrabornEagle.
 
-sherpa-onnx v2.0.3 and Zipformer streaming English models
+sherpa-onnx v2.0.3 and the Zipformer streaming English model
 Copyright the k2-fsa, sherpa-onnx and icefall contributors. Apache License 2.0.
 https://github.com/k2-fsa/sherpa-onnx
-https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17
 https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26
 zipformer-en.vocab was exported from the latter model's Apache-2.0 SentencePiece vocabulary.
 
@@ -12,14 +11,5 @@ https://github.com/microsoft/onnxruntime
 
 Silero VAD, Copyright Silero Team, MIT License.
 https://github.com/snakers4/silero-vad
-
-GTCRN, Copyright Rong Xiaobin, MIT License.
-https://github.com/Xiaobin-Rong/gtcrn
-
-CED Tiny weights, copyright Xiaomi Corporation and model contributors.
-Apache-2.0 model release https://huggingface.co/mispeech/ced-tiny
-The upstream training code is GPL-3.0 https://github.com/RicherMans/CED
-AudioSet class label names are distributed with the sherpa-onnx model.
-https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models
 
 Töz-Çevir-1 and Whisper.cpp license notices are included with their existing assets.

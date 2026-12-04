@@ -25,12 +25,13 @@ final class PortalDelta {
     private static final String HOME = APP + "HomeActivity;";
     private static final String CAMERA = APP + "camera/";
     private static final String ENTRY = CAMERA + "CameraEntry;";
-    private static final String LIVE_AUDIO_ENTRY = APP + "liveaudio/LiveAudioEntry;";
+    private static final String AUDIO = APP + "liveaudio/";
+    private static final String LIVE_AUDIO_ENTRY = AUDIO + "LiveAudioEntry;";
     private static final MethodReference ADD_ENTRY = new ImmutableMethodReference(
         ENTRY, "add", List.of("Landroid/app/Activity;", "Landroid/widget/LinearLayout;"), "V");
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 3) throw new IllegalArgumentException("Usage: PortalDelta <baseline dex dir> <camera dex dir> <output dir>");
+        if (args.length != 3) throw new IllegalArgumentException("Usage: PortalDelta <baseline dex dir> <compiled dex dir> <output dir>");
         List<File> baseline = dexes(Path.of(args[0]));
         List<File> compiled = dexes(Path.of(args[1]));
         Path destination = Path.of(args[2]);
@@ -38,8 +39,10 @@ final class PortalDelta {
         Map<String, ClassDef> oldClasses = classes(baseline);
         Map<String, ClassDef> newClasses = classes(compiled);
         if (!oldClasses.containsKey(HOME) || !newClasses.containsKey(ENTRY) ||
-                !newClasses.containsKey(CAMERA + "PortalCameraActivity;")) {
-            throw new IllegalArgumentException("The baseline home screen or the camera feature is missing");
+                !newClasses.containsKey(CAMERA + "PortalCameraActivity;") ||
+                !newClasses.containsKey(AUDIO + "LiveAudioActivity;") ||
+                !newClasses.containsKey(APP + "CapicheActivity;")) {
+            throw new IllegalArgumentException("Required home, camera, audio or Capiche class is missing");
         }
 
         int index = 1;
@@ -48,7 +51,7 @@ final class PortalDelta {
             var selected = new ArrayList<ClassDef>();
             for (ClassDef type : original.getClasses()) {
                 String name = type.getType();
-                if (!newClasses.containsKey(name) || preserve(name)) {
+                if (preserve(name) || !newClasses.containsKey(name) && !name.startsWith(AUDIO)) {
                     selected.add(name.equals(HOME) ? addCameraEntry(type) : type);
                 }
             }
@@ -72,16 +75,20 @@ final class PortalDelta {
 
         var result = classes(dexes(destination));
         for (var type : oldClasses.entrySet()) {
-            if (!result.containsKey(type.getKey())) {
+            if (!type.getKey().startsWith(AUDIO) && !result.containsKey(type.getKey())) {
                 throw new IllegalStateException("Missing baseline class: " + type.getKey());
             }
         }
-        assertCameraLinks(newClasses, result);
-        System.out.println("Preserved the released app classes and linked the camera feature (" + result.size() + " classes).");
+        assertAppLinks(result);
+        System.out.println("Linked the camera, audio and Capiche changes (" + result.size() + " classes).");
     }
 
     private static boolean preserve(String type) {
         return (type.startsWith(APP) && !type.startsWith(CAMERA)
+                && !type.startsWith(AUDIO)
+                && !type.equals(APP + "CapicheActivity;")
+                && !type.equals(APP + "CapicheActivityKt;")
+                && !type.startsWith(APP + "CapicheActivity$")
                 && !type.startsWith(APP + "R$") && !type.equals(APP + "R;")
                 && !type.equals(APP + "GameTranslationPipelineKt;")
                 && !type.equals(APP + "GameTranslatorEngine;")
@@ -156,21 +163,36 @@ final class PortalDelta {
         throw new IllegalArgumentException("Could not locate the live audio tile in the released home screen");
     }
 
-    private static void assertCameraLinks(Map<String, ClassDef> compiled, Map<String, ClassDef> result) {
-        for (ClassDef type : compiled.values()) {
-            if (preserve(type.getType()) || !type.getType().startsWith(APP)) continue;
+    private static void assertAppLinks(Map<String, ClassDef> result) {
+        for (ClassDef type : result.values()) {
+            if (!type.getType().startsWith(APP) && !type.getType().startsWith(
+                    "Lcom/gametranslator/gametranslator_mobile/")) continue;
             for (Method method : type.getMethods()) {
                 if (method.getImplementation() == null) continue;
                 for (var instruction : method.getImplementation().getInstructions()) {
                     if (!(instruction instanceof ReferenceInstruction ref) || !(ref.getReference() instanceof MethodReference target)
-                            || !target.getDefiningClass().startsWith(APP) || !preserve(target.getDefiningClass())) continue;
+                            || !target.getDefiningClass().startsWith(APP)) continue;
+                    if (preserve(type.getType()) && !target.getDefiningClass().startsWith(AUDIO)) continue;
+                    if (!preserve(type.getType()) && !preserve(target.getDefiningClass())
+                            && !target.getDefiningClass().startsWith(AUDIO)) continue;
                     ClassDef recipient = result.get(target.getDefiningClass());
                     if (recipient == null || !hasMethod(recipient, target, result)) {
-                        throw new IllegalStateException("Camera integration cannot call " + target + " from " + method);
+                        // A call can be inherited from an Android framework class absent from DEX.
+                        if (recipient != null && target.getDefiningClass().equals(type.getType())
+                                && inheritsAndroidClass(type, result)) continue;
+                        throw new IllegalStateException("Cannot link " + target + " from " + method);
                     }
                 }
             }
         }
+    }
+
+    private static boolean inheritsAndroidClass(ClassDef type, Map<String, ClassDef> result) {
+        // Only defer to a superclass if it is actually provided by Android.
+        if (type.getSuperclass() == null) return false;
+        ClassDef parent = result.get(type.getSuperclass());
+        if (parent != null) return inheritsAndroidClass(parent, result);
+        return type.getSuperclass().startsWith("Landroid/");
     }
 
     private static boolean hasMethod(ClassDef type, MethodReference target, Map<String, ClassDef> result) {

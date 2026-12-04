@@ -4,9 +4,9 @@
   <img src="app/src/main/res/drawable-nodpi/brand_mark.webp" width="68" height="68" alt="">
   <h1>DraBornTranslate</h1>
   <p><strong>PlayStation oyunlarını Türkçe oku.</strong><br>Canlı altyazı, oyun içi metin çevirisi ve PS App yakalamaları.</p>
-  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.30/DraBornTranslate-v0.7.30-Android-arm64.apk"><img src="https://img.shields.io/badge/ANDROID-v0.7.30%20APK-74F0D0?style=for-the-badge&amp;logo=android&amp;logoColor=74F0D0&amp;labelColor=161529" alt="v0.7.30 imzalı APK’yı indir"></a>
+  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.31/DraBornTranslate-v0.7.31-Android-arm64.apk"><img src="https://img.shields.io/badge/ANDROID-v0.7.31%20APK-74F0D0?style=for-the-badge&amp;logo=android&amp;logoColor=74F0D0&amp;labelColor=161529" alt="v0.7.31 imzalı APK’yı indir"></a>
   <a href="docs/KURULUM.md"><img src="https://img.shields.io/badge/KURULUM-REHBER%C4%B0-BDA5FF?style=for-the-badge&amp;labelColor=161529" alt="Kurulum rehberi"></a>
-  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.30"><img src="https://img.shields.io/badge/S%C3%9CR%C3%9CM-NOTLARI-FFB59B?style=for-the-badge&amp;labelColor=161529" alt="v0.7.30 sürüm notları"></a>
+  <a href="https://github.com/DrabornEagle/DraBornTranslate/releases/tag/v0.7.31"><img src="https://img.shields.io/badge/S%C3%9CR%C3%9CM-NOTLARI-FFB59B?style=for-the-badge&amp;labelColor=161529" alt="v0.7.31 sürüm notları"></a>
   <p><sub>İmzalı APK · Android 10+ · ARM64</sub></p>
 </div>
 
@@ -20,9 +20,9 @@ Yatayda **Canlı Kamera Çevirisi** başlığı, **Kontroller** düğmesinin sol
 
 ## Portal için Canlı Ses Çevirisi
 
-**Ana ekran → Canlı Ses Çevirisi** ile Portal hoparlöründen gelen İngilizce konuşmaları Android telefonun mikrofonuyla Türkçe altyazıya dönüştür. Moonshine İngilizce konuşmayı uygulamaya dahil modellerle tanır. **Canlı Çeviriyi Başlat** düğmesine dokun. Uyumlu telefonlarda **Yapay Zekâ Modelleri → Hy-MT2 1.8B Türkçe** üzerinden bağlamsal modeli bir kez indirebilirsin. Tam ekran altyazıyı sürükleyebilir ve çevrilen konuşmaları TXT veya SRT olarak dışarı aktarabilirsin.
+**Ana ekran → Canlı Ses Çevirisi** üzerinden **Töz-Çevir-1** veya **GTA 6** motorunu seçip **Canlı Çeviriyi Başlat** düğmesine dokun. Uygulama, telefonun dahili mikrofonundan gelen İngilizce konuşmayı cihazda tanır ve Canlı Kamera Çevirisi’ndeki Töz motoruyla Türkçe altyazıya dönüştürür.
 
-[Canlı Ses Çevirisi kurulumu ve sürüm notları](releases/v0.7.21/README.md)
+**GTA 6** motoru, duyulan repliği görev arşiviyle eşleştirir. Güvenilir bir eşleşme bulunduğunda görev adı ve arşivdeki Türkçe replik görünür. Arşivde karşılığı bulunmayan replikler Töz’e gönderilir.
 
 ## PS App klip çevirisi
 
@@ -77,7 +77,7 @@ v0.7.24, yayımlanan v0.7.21’in 204 görevlik kataloğunu, konuşma arşivini,
 
 ## İndir ve kur
 
-1. [DraBornTranslate v0.7.30 imzalı APK’yı indir](https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.30/DraBornTranslate-v0.7.30-Android-arm64.apk).
+1. [DraBornTranslate v0.7.31 imzalı APK’yı indir](https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.31/DraBornTranslate-v0.7.31-Android-arm64.apk).
 2. APK’yı Android telefonunda aç. Önceki v5 serisi kurulumunun üzerine yükleyebilirsin.
 3. Portal ekranını kamerayla okumak için **Canlı Kamera Çevirisi** seçeneğini aç. [PS5, Portal ve Remote Play kurulum adımları](docs/KURULUM.md).
 
