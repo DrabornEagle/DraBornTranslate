@@ -140,6 +140,10 @@ class ScreenNavigationTest {
                 }
                 onMain {
                     val screen = checkNotNull(resumed()?.window?.decorView)
+                    val resume = screen.findChild { it is Button && it.text == "Devam et" } as Button
+                    val visible = Rect()
+                    assertTrue(resume.getGlobalVisibleRect(visible))
+                    assertEquals(resume.height, visible.height())
                     val caption = screen.findChild { it is TextView && it.text.toString() == turkish } as TextView
                     val lines = checkNotNull(caption.layout)
                     assertTrue(lines.lineCount >= 2)

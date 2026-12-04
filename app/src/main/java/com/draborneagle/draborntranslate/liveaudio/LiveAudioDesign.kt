@@ -44,8 +44,9 @@ internal fun Context.voiceArtwork() = ImageView(this).apply {
     }
 }
 
-internal fun Context.voiceCard(captions: Boolean = false): LinearLayout = stack().apply {
-    setPadding(dp(16), dp(14), dp(16), dp(14))
+internal fun Context.voiceCard(captions: Boolean = false, compact: Boolean = false): LinearLayout = stack().apply {
+    val vertical = dp(if (compact) 10 else 14)
+    setPadding(dp(16), vertical, dp(16), vertical)
     background = if (captions) voiceGradient(24, 0xC16D6CB7.toInt(), 0xFA201833.toInt(), 0xFC101C30.toInt())
     else voiceGradient(21, 0x9E628EAB.toInt(), 0xEB17253B.toInt(), 0xF10E152A.toInt())
 }
@@ -56,7 +57,7 @@ internal fun Context.voiceGlyph(resource: Int, accent: Int) = FrameLayout(this).
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 }
 
-internal fun Context.voiceMode(engine: AudioEngine, action: () -> Unit): Button {
+internal fun Context.voiceMode(engine: AudioEngine, compact: Boolean, action: () -> Unit): Button {
     val normal = engine == AudioEngine.TOZ
     val accent = if (normal) VoiceColors.aqua else VoiceColors.pink
     val icon = if (normal) R.drawable.ic_mission_text else R.drawable.ic_controller
@@ -68,11 +69,12 @@ internal fun Context.voiceMode(engine: AudioEngine, action: () -> Unit): Button 
     val selectedEnd = if (normal) 0xFF8CC8FA.toInt() else 0xFFFC95D4.toInt()
     return press(engine.title, action = action).apply {
         textSize = 14f
-        minHeight = dp(66)
-        minimumHeight = dp(66)
-        setPadding(dp(8), dp(8), dp(8), dp(8))
+        minHeight = dp(if (compact) 55 else 66)
+        minimumHeight = minHeight
+        val vertical = dp(if (compact) 5 else 8)
+        setPadding(dp(8), vertical, dp(8), vertical)
         setCompoundDrawablesRelativeWithIntrinsicBounds(0, icon, 0, 0)
-        compoundDrawablePadding = dp(4)
+        compoundDrawablePadding = dp(if (compact) 2 else 4)
         compoundDrawableTintList = tint
         setTextColor(ColorStateList(arrayOf(selected, intArrayOf()), intArrayOf(VoiceColors.ink, Palette.white)))
         background = StateListDrawable().apply {
@@ -82,12 +84,13 @@ internal fun Context.voiceMode(engine: AudioEngine, action: () -> Unit): Button 
     }
 }
 
-internal fun Context.voiceAction(label: String, primary: Boolean, action: () -> Unit): Button =
+internal fun Context.voiceAction(label: String, primary: Boolean, compact: Boolean, action: () -> Unit): Button =
     press(label, action = action).apply {
         textSize = 15f
-        minHeight = dp(51)
-        minimumHeight = dp(51)
-        setPadding(dp(10), dp(9), dp(10), dp(9))
+        minHeight = dp(if (compact) 48 else 51)
+        minimumHeight = minHeight
+        val vertical = dp(if (compact) 6 else 9)
+        setPadding(dp(10), vertical, dp(10), vertical)
         val disabled = intArrayOf(-android.R.attr.state_enabled)
         val text = ColorStateList(arrayOf(disabled, intArrayOf()), intArrayOf(
             VoiceColors.soft, if (primary) VoiceColors.ink else VoiceColors.pink,

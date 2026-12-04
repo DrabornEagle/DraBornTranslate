@@ -63,10 +63,11 @@ class LiveAudioActivity : Activity() {
         }
         val controls = stack().apply {
             addView(enginePicker())
-            addBelow(microphonePanel(), 10)
+            addBelow(microphonePanel(), if (wide) 8 else 10)
         }
         val captions = subtitlePanel()
         if (wide) {
+            content.setPadding(dp(16), dp(7), dp(16), dp(8))
             content.addView(row().apply {
                 gravity = Gravity.TOP
                 addView(controls, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
@@ -131,17 +132,17 @@ class LiveAudioActivity : Activity() {
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
     }
 
-    private fun enginePicker() = voiceCard().apply {
+    private fun enginePicker() = voiceCard(compact = wide).apply {
         addView(copy("Çeviri motoru", 14, VoiceColors.soft, true).apply { isAccessibilityHeading = true })
-        normalMode = voiceMode(AudioEngine.TOZ) { select(AudioEngine.TOZ) }
-        gtaMode = voiceMode(AudioEngine.GTA) { select(AudioEngine.GTA) }
+        normalMode = voiceMode(AudioEngine.TOZ, wide) { select(AudioEngine.TOZ) }
+        gtaMode = voiceMode(AudioEngine.GTA, wide) { select(AudioEngine.GTA) }
         addBelow(row().apply {
             addView(normalMode, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(5) })
             addView(gtaMode, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(5) })
         }, 8)
     }
 
-    private fun microphonePanel() = voiceCard().apply {
+    private fun microphonePanel() = voiceCard(compact = wide).apply {
         status = copy("", 12, VoiceColors.soft, true).apply {
             maxWidth = dp(112)
             gravity = Gravity.CENTER
@@ -159,17 +160,17 @@ class LiveAudioActivity : Activity() {
             background = voiceGradient(13, VoiceColors.line, 0xFF0A1326.toInt(), 0xFF1C1530.toInt())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        addView(wave, LinearLayout.LayoutParams(-1, dp(if (wide) 45 else 54)).apply { topMargin = dp(9) })
+        addView(wave, LinearLayout.LayoutParams(-1, dp(if (wide) 34 else 54)).apply { topMargin = dp(if (wide) 6 else 9) })
         microphoneIssue = copy("", 14, VoiceColors.coral).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         addBelow(microphoneIssue, 7)
-        startPause = voiceAction("Canlı Çeviriyi Başlat", primary = true, ::toggle)
-        stop = voiceAction("Durdur", primary = false) { send(LiveAudioService.STOP) }
-        addBelow(actionRow(startPause, stop), 10)
+        startPause = voiceAction("Canlı Çeviriyi Başlat", primary = true, compact = wide, action = ::toggle)
+        stop = voiceAction("Durdur", primary = false, compact = wide) { send(LiveAudioService.STOP) }
+        addBelow(actionRow(startPause, stop), if (wide) 7 else 10)
     }
 
-    private fun subtitlePanel() = voiceCard(captions = true).apply {
+    private fun subtitlePanel() = voiceCard(captions = true, compact = wide).apply {
         minimumHeight = dp(if (wide) 208 else 166)
         addView(View(context).apply {
             background = voiceGradient(2, 0, VoiceColors.pink, VoiceColors.lavender, VoiceColors.aqua)
