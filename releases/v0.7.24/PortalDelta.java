@@ -90,7 +90,11 @@ final class PortalDelta {
                 && !type.equals(APP + "CapicheActivityKt;")
                 && !type.startsWith(APP + "CapicheActivity$")
                 && !type.startsWith(APP + "R$") && !type.equals(APP + "R;")
+                // Rebuild the translation code and its Kotlin helpers together.
+                && !type.equals(APP + "GameTranslationPipeline;")
+                && !type.startsWith(APP + "GameTranslationPipeline$")
                 && !type.equals(APP + "GameTranslationPipelineKt;")
+                && !type.startsWith(APP + "GameTranslationPipelineKt$")
                 && !type.equals(APP + "GameTranslatorEngine;")
                 && !type.startsWith(APP + "GameTranslatorEngine$"))
             || type.startsWith("Lcom/gametranslator/gametranslator_mobile/")
@@ -174,9 +178,7 @@ final class PortalDelta {
                             || !target.getDefiningClass().startsWith(APP)) continue;
                     // D8 already links calls between classes produced by the same Gradle build.
                     // Verify calls across the released and rebuilt DEX classes after merging.
-                    if (preserve(type.getType())) {
-                        if (!target.getDefiningClass().startsWith(AUDIO)) continue;
-                    } else if (!preserve(target.getDefiningClass())) continue;
+                    if (preserve(type.getType()) == preserve(target.getDefiningClass())) continue;
                     ClassDef recipient = result.get(target.getDefiningClass());
                     if (recipient == null || !hasMethod(recipient, target, result)) {
                         throw new IllegalStateException("Cannot link " + target + " from " + method);
