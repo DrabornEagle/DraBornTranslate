@@ -7,10 +7,13 @@ import com.draborneagle.draborntranslate.normalizeTime
 import com.gametranslator.gametranslator_mobile.core.TextMatch
 
 /** Rejects changes to high-impact details before a camera result replaces the visible text. */
-internal fun cameraTranslationMatches(source: String, turkish: String): Boolean {
+internal fun cameraTranslationMatches(source: String, turkish: String): Boolean =
+    captionTranslationMatches(source, turkish, verifyQuestion = true)
+
+internal fun captionTranslationMatches(source: String, turkish: String, verifyQuestion: Boolean): Boolean {
     val original = Gta6Profile.speakerName(source)?.let { source.substring(it.length + 1).trim() } ?: source
     val translation = Gta6Profile.speakerName(turkish)?.let { turkish.substring(it.length + 1).trim() } ?: turkish
-    if (TextMatch.endsQuestion(original) != TextMatch.endsQuestion(translation)) return false
+    if (verifyQuestion && TextMatch.endsQuestion(original) != TextMatch.endsQuestion(translation)) return false
     if (LiveMeaning(original).accepts(translation)) return true
     val clock = normalizeTime(original)
     return clock != original && LiveMeaning(clock).accepts(translation)

@@ -24,6 +24,8 @@ Yatayda **Canlı Kamera Çevirisi** başlığı, **Kontroller** düğmesinin sol
 
 **GTA 6-Özel Çeviri** modu, duyulan repliği görev arşiviyle eşleştirir. Güvenilir bir eşleşme bulunduğunda görev adı ve arşivdeki Türkçe replik görünür. Arşivde karşılığı bulunmayan replikler Töz’e gönderilir.
 
+İki modda da Türkçe çeviri, tanınan İngilizce repliğin tahmini noktalaması farklı olsa bile gösterilir. Ardışık konuşmalarda işlenen altyazı tamamlanır ve sırada en güncel replik tutulur.
+
 ## PS App klip çevirisi
 
 PS App’te telefona indirdiğin klipler **Yakalamalar → Klipler** bölümünde açılır. **Otomatik çeviri** açıkken klip sesi ve seçili video alanları cihazda Türkçeye çevrilir.

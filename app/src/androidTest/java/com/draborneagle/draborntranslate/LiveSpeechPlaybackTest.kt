@@ -4,10 +4,15 @@ package com.draborneagle.draborntranslate
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.draborneagle.draborntranslate.liveaudio.AudioEngine
+import com.draborneagle.draborntranslate.liveaudio.AudioSubtitle
+import com.draborneagle.draborntranslate.liveaudio.AudioTranslationSession
+import com.draborneagle.draborntranslate.liveaudio.AudioTranslationUpdate
 import com.draborneagle.draborntranslate.liveaudio.LIVE_FRAME_MS
 import com.draborneagle.draborntranslate.liveaudio.LIVE_FRAME_SIZE
 import com.draborneagle.draborntranslate.liveaudio.LIVE_SAMPLE_RATE
 import com.draborneagle.draborntranslate.liveaudio.MicFrame
+import com.draborneagle.draborntranslate.liveaudio.MissionSpeech
 import com.draborneagle.draborntranslate.liveaudio.MissionSpeechIndex
 import com.draborneagle.draborntranslate.liveaudio.PortalSpeechRecognizer
 import com.draborneagle.draborntranslate.liveaudio.SpokenLine
@@ -15,6 +20,8 @@ import com.draborneagle.draborntranslate.liveaudio.decibels
 import com.draborneagle.draborntranslate.liveaudio.rms
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.sin
 import org.junit.Assert.assertFalse
@@ -49,6 +56,52 @@ class LiveSpeechPlaybackTest {
 
     @Test fun shippedMissionArchiveIsAvailableToSpeech() {
         assertFalse(MissionSpeechIndex.load(context).isEmpty)
+    }
+
+    @Test fun recordedSpeechProducesTurkishSubtitlesInBothModes() {
+        val mono = readFixture()
+        for (mode in AudioEngine.entries) {
+            val output = ArrayList<SpokenLine>()
+            PortalSpeechRecognizer(context, mode == AudioEngine.GTA) { output.add(it) }.use { recognizer ->
+                feed(recognizer, mono, .17f)
+            }
+            val line = output.firstOrNull { it.english.contains("yellow lamps", ignoreCase = true) }
+                ?: error("${mode.title} did not recognize the spoken phrase: $output")
+            val subtitle = translateThroughSession(mode, line.english)
+            assertFalse(subtitle.fromArchive)
+            assertTrue("${mode.title}: ${subtitle.turkish}",
+                subtitle.turkish.contains("sarı", ignoreCase = true) && subtitle.turkish.contains("lamba", ignoreCase = true))
+        }
+    }
+
+    @Test fun inferredPeriodDoesNotDiscardTurkishQuestion() {
+        val subtitle = translateThroughSession(AudioEngine.GTA, "Why not wait near the lighthouse.")
+        assertTrue(subtitle.turkish, subtitle.turkish.contains("deniz feneri") && subtitle.turkish.endsWith('?'))
+    }
+
+    private fun translateThroughSession(mode: AudioEngine, english: String): AudioSubtitle {
+        val complete = CountDownLatch(1)
+        var update: AudioTranslationUpdate? = null
+        val engine = GameTranslatorEngine(context, mode.profile)
+        val session = AudioTranslationSession(SystemClock::elapsedRealtime, engine::translateSpeech) {
+            if (it.subtitle != null || it.failed != null) {
+                update = it
+                complete.countDown()
+            }
+        }
+        try {
+            if (mode == AudioEngine.GTA) session.missions = MissionSpeech(MissionSpeechIndex.load(context))
+            engine.prepare {}
+            instrumentation.runOnMainSync {
+                val end = SystemClock.elapsedRealtime()
+                session.heard(SpokenLine(english, end - 1_000L, end))
+            }
+            assertTrue("${mode.title} did not return a subtitle for $english", complete.await(20, TimeUnit.SECONDS))
+            return requireNotNull(update?.subtitle) { "${mode.title} could not translate $english" }
+        } finally {
+            instrumentation.runOnMainSync { session.reset() }
+            engine.close()
+        }
     }
 
     private fun feed(recognizer: PortalSpeechRecognizer, mono: FloatArray, scale: Float) {

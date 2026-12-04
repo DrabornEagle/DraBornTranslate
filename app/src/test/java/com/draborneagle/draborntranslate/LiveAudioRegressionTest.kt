@@ -6,6 +6,7 @@ import com.draborneagle.draborntranslate.camera.CameraScene
 import com.draborneagle.draborntranslate.camera.CameraSceneIdentity
 import com.draborneagle.draborntranslate.camera.CameraSceneIndex
 import com.draborneagle.draborntranslate.camera.CameraSceneLine
+import com.draborneagle.draborntranslate.camera.captionTranslationMatches
 import com.draborneagle.draborntranslate.liveaudio.AudioTranslationSession
 import com.draborneagle.draborntranslate.liveaudio.AudioTranslationUpdate
 import com.draborneagle.draborntranslate.liveaudio.LiveLanguage
@@ -57,7 +58,7 @@ class LiveAudioRegressionTest {
         assertEquals("Güney", tracker.observe("The door is already open.", 5_000)?.identity?.missionName)
     }
 
-    @Test fun newestSubtitleCancelsOldInferenceAndReceivesRecentDialogue() {
+    @Test fun continuousSpeechFinishesInferenceAndKeepsOnlyTheLatestWaitingLine() {
         var clock = 2_500L
         val submitted = ArrayList<Triple<TranslationInput, () -> Boolean, (TranslationReply) -> Unit>>()
         val outputs = ArrayList<AudioTranslationUpdate>()
@@ -65,17 +66,47 @@ class LiveAudioRegressionTest {
             submitted.add(Triple(input, current, done))
         }, { outputs.add(it) })
         session.heard(SpokenLine("Can you drive?", 500, 2_050))
-        clock = 3_700L
-        session.heard(SpokenLine("I can.", 2_800, 3_350))
-        assertFalse(submitted.first().second())
-        assertEquals("Can you drive?", submitted.last().first.previousSubtitle)
+        clock = 7_800L
+        session.heard(SpokenLine("Do you have the keys?", 2_800, 3_350))
+        session.heard(SpokenLine("I do.", 3_800, 4_450))
+        assertTrue(submitted.single().second())
         submitted.first().third(TranslationReply("Sürebilir misin?"))
-        assertNull(outputs.last().subtitle)
-        submitted.last().third(TranslationReply("Sürebilirim."))
-        assertEquals("Sürebilirim.", outputs.last().subtitle?.turkish)
-        assertEquals(350L, outputs.last().subtitle?.latencyMs)
+        assertEquals("Sürebilir misin?", outputs[1].subtitle?.turkish)
+        assertEquals("I do.", submitted.last().first.text)
+        assertEquals("Do you have the keys?", submitted.last().first.previousSubtitle)
+        submitted.last().third(TranslationReply("Bende."))
+        assertEquals("Bende.", outputs.last().subtitle?.turkish)
+        assertEquals(3_350L, outputs.last().subtitle?.latencyMs)
         session.reset()
         assertFalse(submitted.last().second())
+    }
+
+    @Test fun aNewerArchiveSubtitleCancelsPendingInference() {
+        val source = "Take the next ferry after sunrise."
+        val key = requireNotNull(PackKey.keyNumber(source))
+        val archive = scene("ferry", "Feribot", key to "Güneş doğunca bir sonraki feribota bin.")
+        val outputs = ArrayList<AudioTranslationUpdate>()
+        lateinit var deliver: (TranslationReply) -> Unit
+        lateinit var current: () -> Boolean
+        val session = AudioTranslationSession({ 3_000L }, { _, active, done ->
+            current = active
+            deliver = done
+        }, { outputs.add(it) })
+        session.missions = MissionSpeech(MissionSpeechIndex(CameraSceneIndex(listOf(archive)), emptyMap()))
+        session.heard(SpokenLine("We arrived early.", 500L, 1_400L))
+        session.heard(SpokenLine(source, 1_700L, 2_700L))
+        assertFalse(current())
+        deliver(TranslationReply("Erken geldik."))
+        assertEquals(2, outputs.size)
+        assertEquals("Güneş doğunca bir sonraki feribota bin.", outputs.last().subtitle?.turkish)
+    }
+
+    @Test fun syntheticPunctuationDoesNotInvalidateSpokenQuestions() {
+        val source = "Why not wait near the lighthouse."
+        val turkish = "Neden deniz fenerinin yakınında beklemiyoruz?"
+        assertTrue(captionTranslationMatches(source, turkish, verifyQuestion = false))
+        assertFalse(captionTranslationMatches(source, turkish, verifyQuestion = true))
+        assertFalse(captionTranslationMatches("Don't turn left.", "Sağa dön.", verifyQuestion = false))
     }
 
     @Test fun archivedSubtitleSkipsInference() {

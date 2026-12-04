@@ -6,7 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.draborneagle.draborntranslate.camera.CameraSpeakers
-import com.draborneagle.draborntranslate.camera.cameraTranslationMatches
+import com.draborneagle.draborntranslate.camera.captionTranslationMatches
 import com.draborneagle.draborntranslate.liveaudio.LiveMeaning
 import com.gametranslator.gametranslator_mobile.core.GamePackLibrary
 import com.gametranslator.gametranslator_mobile.core.PackLookup
@@ -85,6 +85,8 @@ internal class GameTranslatorEngine(
         done: (TranslationReply) -> Unit,
     ) {
         fun wanted() = !closed && current()
+        // Speech recognition supplies inferred punctuation. A guessed period must not discard a valid question.
+        fun matches(source: String, turkish: String) = captionTranslationMatches(source, turkish, verifyQuestion = !speech)
         fun complete(reply: TranslationReply = TranslationReply()) {
             main.post { if (!closed) done(reply) }
         }
@@ -102,9 +104,9 @@ internal class GameTranslatorEngine(
             }
             val library = runCatching { ImportedGamePack.library(app, profile) }.getOrNull()
             val match = if (needsContext || library == null) null else runCatching {
-                val exact = exactPack(library, source)?.takeIf { cameraTranslationMatches(source, it.text) }
+                val exact = exactPack(library, source)?.takeIf { matches(source, it.text) }
                 exact ?: if (!speech && input.readingArea == ReadingArea.SUBTITLES && TextMatch.normalize(source).count { it == ' ' } >= 3) {
-                    PackTranslation.match(library, source)?.takeIf { cameraTranslationMatches(source, it.text) }
+                    PackTranslation.match(library, source)?.takeIf { matches(source, it.text) }
                 } else null
             }.getOrNull()
             if (match != null) {
@@ -121,7 +123,7 @@ internal class GameTranslatorEngine(
                     val pipeline = GameTranslationPipeline(
                         packLookup = { text ->
                             if (needsContext && DialogueContext.mightNeedPrevious(text)) null
-                            else library?.let { exactPack(it, text) }?.takeIf { cameraTranslationMatches(text, it.text) }
+                            else library?.let { exactPack(it, text) }?.takeIf { matches(text, it.text) }
                         },
                         model = { text ->
                             if (!wanted()) null else {
@@ -131,7 +133,7 @@ internal class GameTranslatorEngine(
                         },
                     )
                     val translated = pipeline.translate(input.copy(text = source)).text
-                        ?.takeIf { cameraTranslationMatches(source, it) }
+                        ?.takeIf { matches(source, it) }
                         ?.let(Gta6Profile::localizeSpeaker)
                     TranslationReply(text = translated)
                 }.onFailure { Log.w(TAG, "Canlı altyazı çevrilemedi", it) }.getOrDefault(TranslationReply())

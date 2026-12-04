@@ -63,52 +63,69 @@ internal data class AudioTranslationUpdate(
     val failed: String? = null,
 )
 
-/** An archive hit goes straight to the screen. Stale inference cannot overwrite a newer cue. */
+/** An archive hit goes straight to the screen. While a line translates, only the latest line waits. */
 internal class AudioTranslationSession(
     private val now: () -> Long,
     private val translate: (TranslationInput, () -> Boolean, (TranslationReply) -> Unit) -> Unit,
     private val render: (AudioTranslationUpdate) -> Unit,
 ) {
+    private data class Cue(val phrase: SpokenLine, val previousSubtitle: String?)
+
     var missions: MissionSpeech? = null
     private var last: SpokenLine? = null
+    private var translating = false
+    private var waiting: Cue? = null
     @Volatile private var request = 0L
 
     fun heard(phrase: SpokenLine) {
         val previous = last
         if (previous != null && phrase.endMs <= previous.endMs) return
-        if (now() - phrase.endMs > MAX_LATENCY_MS) return
         last = phrase
-        val token = ++request
-        val deadline = phrase.endMs + MAX_LATENCY_MS
-        val archived = missions?.observe(phrase.english, phrase.endMs)
-        fun mission() = missions?.active(now())
-        fun display(turkish: String, fromArchive: Boolean) {
-            val subtitle = AudioSubtitle(turkish, phrase.english, (now() - phrase.endMs).coerceAtLeast(0), fromArchive)
-            render(AudioTranslationUpdate(mission(), subtitle = subtitle))
-        }
-        archived?.turkish?.let {
-            display(it, true)
+        val archived = missions?.observe(phrase.english, phrase.endMs)?.turkish
+        if (archived != null) {
+            cancelPending()
+            display(phrase, archived, fromArchive = true)
             return
         }
 
-        render(AudioTranslationUpdate(mission(), pending = phrase.english))
         val prior = previous?.takeIf { phrase.startMs - it.endMs in 0..CONTEXT_MS }?.english
-        translate(TranslationInput(phrase.english, previousSubtitle = prior),
-            { request == token && now() <= deadline }) { result ->
-            if (request == token) {
-                if (now() <= deadline && !result.text.isNullOrBlank()) display(result.text, false)
-                else render(AudioTranslationUpdate(mission(), failed = phrase.english))
-            }
+        val cue = Cue(phrase, prior)
+        if (translating) waiting = cue else submit(cue)
+    }
+
+    private fun submit(cue: Cue) {
+        val token = ++request
+        val phrase = cue.phrase
+        translating = true
+        render(AudioTranslationUpdate(missions?.active(now()), pending = phrase.english))
+        translate(TranslationInput(phrase.english, previousSubtitle = cue.previousSubtitle), { request == token }) { result ->
+            if (request != token) return@translate
+            translating = false
+            val next = waiting
+            waiting = null
+            if (!result.text.isNullOrBlank()) display(phrase, result.text, fromArchive = false)
+            else if (next == null) render(AudioTranslationUpdate(missions?.active(now()), failed = phrase.english))
+            next?.let(::submit)
         }
     }
 
-    fun reset() {
+    private fun display(phrase: SpokenLine, turkish: String, fromArchive: Boolean) {
+        val subtitle = AudioSubtitle(turkish, phrase.english, (now() - phrase.endMs).coerceAtLeast(0), fromArchive)
+        render(AudioTranslationUpdate(missions?.active(now()), subtitle = subtitle))
+    }
+
+    private fun cancelPending() {
         request++
+        waiting = null
+        translating = false
+    }
+
+    fun reset() {
+        cancelPending()
         last = null
     }
 
     private companion object {
-        const val MAX_LATENCY_MS = 4_500L
         const val CONTEXT_MS = 7_500L
     }
 }
