@@ -66,9 +66,10 @@ class LiveAudioRegressionTest {
             submitted.add(Triple(input, current, done))
         }, { outputs.add(it) })
         session.heard(SpokenLine("Can you drive?", 500, 2_050))
-        clock = 5_050L
-        session.heard(SpokenLine("Do you have the keys?", 2_800, 3_350))
-        session.heard(SpokenLine("I do.", 3_800, 4_450))
+        clock = 3_100L
+        session.heard(SpokenLine("Do you have the keys?", 2_150, 2_880))
+        clock = 3_680L
+        session.heard(SpokenLine("I do.", 2_960, 3_380))
         assertTrue(submitted.single().second())
         submitted.first().third(TranslationReply("Sürebilir misin?"))
         assertEquals("Sürebilir misin?", outputs[1].subtitle?.turkish)
@@ -76,7 +77,7 @@ class LiveAudioRegressionTest {
         assertEquals("Do you have the keys?", submitted.last().first.previousSubtitle)
         submitted.last().third(TranslationReply("Bende."))
         assertEquals("Bende.", outputs.last().subtitle?.turkish)
-        assertEquals(600L, outputs.last().subtitle?.latencyMs)
+        assertEquals(300L, outputs.last().subtitle?.latencyMs)
         session.reset()
         assertFalse(submitted.last().second())
     }
