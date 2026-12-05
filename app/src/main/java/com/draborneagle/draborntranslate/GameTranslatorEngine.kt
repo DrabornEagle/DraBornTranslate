@@ -72,21 +72,15 @@ internal class GameTranslatorEngine(
         }
     }
 
-    fun translateCamera(input: TranslationInput, current: () -> Boolean, done: (TranslationReply) -> Unit) =
-        translateLive(input, speech = false, current, done)
-
-    fun translateSpeech(input: TranslationInput, current: () -> Boolean, done: (TranslationReply) -> Unit) =
-        translateLive(input, speech = true, current, done)
-
-    private fun translateLive(
+    fun translateCaption(
         input: TranslationInput,
-        speech: Boolean,
         current: () -> Boolean,
         done: (TranslationReply) -> Unit,
+        inferredPunctuation: Boolean = false,
     ) {
         fun wanted() = !closed && current()
-        // Speech recognition supplies inferred punctuation. A guessed period must not discard a valid question.
-        fun matches(source: String, turkish: String) = captionTranslationMatches(source, turkish, verifyQuestion = !speech)
+        fun matches(source: String, turkish: String) =
+            captionTranslationMatches(source, turkish, verifyQuestion = !inferredPunctuation)
         fun complete(reply: TranslationReply = TranslationReply()) {
             main.post { if (!closed) done(reply) }
         }
@@ -95,7 +89,8 @@ internal class GameTranslatorEngine(
                 complete()
                 return@execute
             }
-            val source = if (!speech && input.readingArea == ReadingArea.SUBTITLES) cameraSpeakers.repair(input.text) else input.text
+            val subtitle = input.readingArea == ReadingArea.SUBTITLES
+            val source = if (subtitle && !inferredPunctuation) cameraSpeakers.repair(input.text) else input.text
             val needsContext = !input.previousSubtitle.isNullOrBlank() && DialogueContext.mightNeedPrevious(source)
             val hud = if (input.readingArea == ReadingArea.GAME_TEXT) UiPrompts.translate(source) else null
             if (hud != null) {
@@ -105,7 +100,8 @@ internal class GameTranslatorEngine(
             val library = runCatching { ImportedGamePack.library(app, profile) }.getOrNull()
             val match = if (needsContext || library == null) null else runCatching {
                 val exact = exactPack(library, source)?.takeIf { matches(source, it.text) }
-                exact ?: if (!speech && input.readingArea == ReadingArea.SUBTITLES && TextMatch.normalize(source).count { it == ' ' } >= 3) {
+                // The fuzzy index is tuned to optical character errors. Speech has its own mission lookup.
+                exact ?: if (subtitle && !inferredPunctuation && TextMatch.normalize(source).count { it == ' ' } >= 3) {
                     PackTranslation.match(library, source)?.takeIf { matches(source, it.text) }
                 } else null
             }.getOrNull()
@@ -114,7 +110,7 @@ internal class GameTranslatorEngine(
                     packId = match.packId ?: library?.searchScope))
                 return@execute
             }
-            submit(priority = if (speech) -1 else if (input.readingArea == ReadingArea.SUBTITLES) 0 else 1) {
+            submit(priority = if (subtitle) 0 else 1) {
                 if (!wanted()) {
                     complete()
                     return@submit
@@ -125,12 +121,7 @@ internal class GameTranslatorEngine(
                             if (needsContext && DialogueContext.mightNeedPrevious(text)) null
                             else library?.let { exactPack(it, text) }?.takeIf { matches(text, it.text) }
                         },
-                        model = { text ->
-                            if (!wanted()) null else {
-                                val meaning = LiveMeaning(text, preserveNames = false)
-                                model(app).translateDialogue(text, 4, meaning::accepts) { !wanted() }
-                            }
-                        },
+                        model = { text -> if (wanted()) translateCaptionSentence(app, text) { !wanted() } else null },
                     )
                     val translated = pipeline.translate(input.copy(text = source)).text
                         ?.takeIf { matches(source, it) }
@@ -179,6 +170,18 @@ internal class GameTranslatorEngine(
         private val sequence = AtomicLong()
         private val inference = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue())
         private var sharedModel: TozTranslationModel? = null
+        // The inference executor owns the cache. The key includes any context expanded by the pipeline.
+        private val captionSentences = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 96
+        }
+
+        private fun translateCaptionSentence(context: Context, text: String, cancelled: () -> Boolean): String? {
+            captionSentences[text]?.let { return it }
+            val meaning = LiveMeaning(text, preserveNames = false)
+            return model(context).translateDialogue(text, 4, meaning::accepts, cancelled)?.also {
+                if (!cancelled()) captionSentences[text] = it
+            }
+        }
 
         private fun submit(priority: Int, task: () -> Unit) {
             inference.execute(TranslationJob(priority, sequence.getAndIncrement(), task))

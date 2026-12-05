@@ -20,11 +20,13 @@ import kotlin.math.exp
 
 internal data class SpokenLine(val english: String, val startMs: Long, val endMs: Long)
 internal data class SpeechMeter(val db: Float, val talking: Boolean, val clipped: Boolean)
+internal data class SpeechReview(val line: SpokenLine, val audio: FloatArray, val epoch: Long)
 
 /** Consumes every microphone frame. VAD provides end-of-phrase evidence, without gating the audio. */
 internal class PortalSpeechRecognizer(
     context: Context,
     gta: Boolean,
+    private val review: ((SpeechReview) -> Unit)? = null,
     private val output: (SpokenLine) -> Unit,
 ) : AutoCloseable {
     private val speech = openRecognizer(context, gta)
@@ -49,6 +51,8 @@ internal class PortalSpeechRecognizer(
     private var highPass = 0f
     private var previousSample = 0f
     private var gain = 1f
+    private val phraseAudio = review?.let { FloatArray((MAX_PHRASE_MS / LIVE_FRAME_MS + 70).toInt() * LIVE_FRAME_SIZE) }
+    private var sampleCount = 0
 
     fun push(frame: MicFrame): SpeechMeter {
         if (epoch != frame.epoch || sequence + 1 != frame.sequence) {
@@ -63,6 +67,12 @@ internal class PortalSpeechRecognizer(
         }
         val at = frame.startMs + LIVE_FRAME_MS
         val samples = level(frame)
+        phraseAudio?.let { audio ->
+            if (sampleCount + samples.size <= audio.size) {
+                samples.copyInto(audio, sampleCount)
+                sampleCount += samples.size
+            }
+        }
         val probability = vad.compute(samples)
         val voice = frame.db > -76f && probability >= .20f
         if (voice) {
@@ -77,13 +87,20 @@ internal class PortalSpeechRecognizer(
         if (decode(active)) result = speech.getResult(active)
 
         val hypothesis = result?.text.orEmpty()
-        val elapsed = at - began
-        val tail = if (incomplete(hypothesis)) 408L else 224L
-        val phraseEnded = hypothesis.isNotBlank() &&
-            (firstVoice != null && at - voiceAt >= tail && speech.isEndpoint(active) || elapsed >= MAX_PHRASE_MS)
-        val quietReset = hypothesis.isBlank() && elapsed >= 1_320L && at - voiceAt >= 512L
-        if (phraseEnded || quietReset) finish(active, at)
-        return SpeechMeter(frame.db, voice || voiceAt != 0L && at - voiceAt < 160L, frame.clipped)
+        val tail = when {
+            hypothesis.isBlank() -> 384L
+            incomplete(hypothesis) -> 448L
+            else -> 256L
+        }
+        val quiet = if (firstVoice != null) at - voiceAt >= tail else speech.isEndpoint(active)
+        val phraseEnded = (hypothesis.isNotBlank() || strongFrames >= 3) &&
+            (quiet || at - (firstVoice ?: began) >= MAX_PHRASE_MS)
+        val talking = voice || voiceAt != 0L && at - voiceAt < 160L
+        if (phraseEnded) finish(active, at)
+        else if (hypothesis.isBlank() && at - began >= 1_320L && at - voiceAt >= 512L) {
+            if (levelPeak >= -64f) finish(active, at) else releaseStream()
+        }
+        return SpeechMeter(frame.db, talking, frame.clipped)
     }
 
     private fun level(frame: MicFrame): FloatArray {
@@ -110,12 +127,25 @@ internal class PortalSpeechRecognizer(
         val recognized = speech.getResult(active)
         val clean = LiveLanguage.clean(recognized.text)
         val voiceEvidence = strongFrames >= 3 && peak >= .30f
-        val decoderEvidence = levelPeak >= -64f && recognized.ysProbs.isNotEmpty() &&
-            recognized.ysProbs.all(Float::isFinite) && exp(recognized.ysProbs.average()) >= .64
+        val scores = recognized.ysProbs
+        val confidence = if (scores.isNotEmpty() && scores.all(Float::isFinite)) exp(scores.average()) else 0.0
+        val decoderEvidence = levelPeak >= -64f && confidence >= .64
         if (clean != null && (voiceEvidence || decoderEvidence)) {
             val start = firstVoice ?: began
             val end = voiceAt.takeIf { it > start } ?: at
-            output(SpokenLine(punctuate(clean), start, end))
+            val line = SpokenLine(punctuate(clean), start, end)
+            val suspect = LiveLanguage.needsSpeechReview(clean)
+            val lowConfidence = scores.size >= 6 && confidence < .50 &&
+                scores.count { it < -1.5f } * 3 >= scores.size
+            if ((suspect || lowConfidence) && review != null && phraseAudio != null && voiceEvidence) {
+                val offset = ((start - began - 160L).coerceAtLeast(0L) * LIVE_SAMPLE_RATE / 1000L)
+                    .toInt().coerceAtMost(sampleCount)
+                if (sampleCount - offset >= LIVE_SAMPLE_RATE / 3) {
+                    review.invoke(SpeechReview(line, phraseAudio.copyOfRange(offset, sampleCount), epoch))
+                }
+            } else if (!suspect) {
+                output(line)
+            }
         }
         releaseStream()
     }
@@ -138,6 +168,7 @@ internal class PortalSpeechRecognizer(
         strongFrames = 0
         peak = 0f
         levelPeak = -90f
+        sampleCount = 0
     }
 
     private fun reset() {
@@ -162,7 +193,7 @@ internal class PortalSpeechRecognizer(
         private val encoderTail = FloatArray(7_680)
         private val unfinished = Regex("\\b(?:a|an|the|my|your|our|their|and|or|but|because|unless|when)$")
         private val question = Regex(
-            "^(?:(?:do|does|did|can|could|would|should|will|have|has|had|are|were|is|was) " +
+            "^(?:why not|(?:do|does|did|can|could|would|should|will|have|has|had|are|were|is|was) " +
                 "(?:you|we|they|i|he|she|it|there)|(?:who|what|where|when|how|why) " +
                 "(?:is|are|was|were|did|do|does|can|could|would|should|will|have|has|long|much|many))\\b",
             RegexOption.IGNORE_CASE,
@@ -193,9 +224,9 @@ internal class PortalSpeechRecognizer(
                     rule3 = EndpointRule(false, 0f, MAX_PHRASE_MS / 1000f),
                 ),
                 decodingMethod = "modified_beam_search",
-                maxActivePaths = 3,
+                maxActivePaths = 4,
                 hotwordsFile = if (gta) path("gta-names.txt") else "",
-                hotwordsScore = 1.15f,
+                hotwordsScore = 0.9f,
             ))
         }
     }

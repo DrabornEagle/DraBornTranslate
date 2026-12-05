@@ -66,7 +66,7 @@ class LiveAudioRegressionTest {
             submitted.add(Triple(input, current, done))
         }, { outputs.add(it) })
         session.heard(SpokenLine("Can you drive?", 500, 2_050))
-        clock = 7_800L
+        clock = 5_050L
         session.heard(SpokenLine("Do you have the keys?", 2_800, 3_350))
         session.heard(SpokenLine("I do.", 3_800, 4_450))
         assertTrue(submitted.single().second())
@@ -76,9 +76,44 @@ class LiveAudioRegressionTest {
         assertEquals("Do you have the keys?", submitted.last().first.previousSubtitle)
         submitted.last().third(TranslationReply("Bende."))
         assertEquals("Bende.", outputs.last().subtitle?.turkish)
-        assertEquals(3_350L, outputs.last().subtitle?.latencyMs)
+        assertEquals(600L, outputs.last().subtitle?.latencyMs)
         session.reset()
         assertFalse(submitted.last().second())
+    }
+
+    @Test fun fallingBehindSkipsOneOldCueWithoutStarvingTheNext() {
+        var clock = 2_200L
+        val submitted = ArrayList<Triple<TranslationInput, () -> Boolean, (TranslationReply) -> Unit>>()
+        val outputs = ArrayList<AudioTranslationUpdate>()
+        val session = AudioTranslationSession({ clock }, { input, current, done ->
+            submitted.add(Triple(input, current, done))
+        }, { outputs.add(it) })
+        session.heard(SpokenLine("Can you drive?", 500, 2_050))
+        clock = 4_000L
+        session.heard(SpokenLine("Do you have the keys?", 2_800, 3_350))
+        assertFalse(submitted.single().second())
+        submitted.first().third(TranslationReply("Sürebilir misin?"))
+        assertNull(outputs[1].subtitle)
+        assertEquals("Do you have the keys?", submitted.last().first.text)
+
+        clock = 5_500L
+        session.heard(SpokenLine("I do.", 4_400, 4_800))
+        assertTrue(submitted.last().second())
+        submitted.last().third(TranslationReply("Anahtarlar sende mi?"))
+        assertEquals("Anahtarlar sende mi?", outputs[2].subtitle?.turkish)
+        assertEquals("Do you have the keys?", submitted.last().first.previousSubtitle)
+    }
+
+    @Test fun obviouslyBrokenSpeechNeedsIndependentCorroboration() {
+        val broken = "Good good good because as you are about to leave the ink is dry with a all the wheels are."
+        assertTrue(LiveLanguage.needsSpeechReview(broken))
+        assertNull(LiveLanguage.corroboratedSpeech(broken, broken))
+        assertNull(LiveLanguage.corroboratedSpeech(broken, "The yellow lamps light up."))
+
+        val source = "Leave a all the spare keys by the door."
+        val corrected = "Leave all the spare keys by the door."
+        assertEquals(corrected, LiveLanguage.corroboratedSpeech(source, corrected))
+        assertFalse(LiveLanguage.needsSpeechReview("No, no, no. The keys are over there."))
     }
 
     @Test fun aNewerArchiveSubtitleCancelsPendingInference() {
@@ -125,6 +160,7 @@ class LiveAudioRegressionTest {
     @Test fun punctuationPreservesExplicitQuestions() {
         assertEquals("Did you see the ferry?", PortalSpeechRecognizer.punctuate("Did you see the ferry"))
         assertEquals("I saw the ferry.", PortalSpeechRecognizer.punctuate("I saw the ferry"))
+        assertEquals("Why not wait a minute?", PortalSpeechRecognizer.punctuate("Why not wait a minute"))
     }
 
     private fun words(text: String) = LiveLanguage.tokenKeys(LiveLanguage.matchingKey(text))

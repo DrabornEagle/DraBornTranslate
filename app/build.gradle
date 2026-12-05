@@ -39,8 +39,8 @@ android {
         applicationId 'com.draborneagle.draborntranslate.v5'
         minSdk 29
         targetSdk 35
-        versionCode 50
-        versionName '0.7.32'
+        versionCode 51
+        versionName '0.7.33'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk { abiFilters targetAbi }
         if (withPs5) {

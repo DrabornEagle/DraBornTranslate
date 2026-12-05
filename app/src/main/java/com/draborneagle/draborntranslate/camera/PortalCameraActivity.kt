@@ -69,7 +69,7 @@ class PortalCameraActivity : ComponentActivity() {
     private val sceneHandler = Handler(Looper.getMainLooper())
     private val sceneTick = Runnable { updateSceneFrame() }
     private val session by lazy {
-        CameraTranslationSession(SystemClock::elapsedRealtime, translator::translateCamera) { frame ->
+        CameraTranslationSession(SystemClock::elapsedRealtime, translator::translateCaption) { frame ->
             output = frame
             showOutput()
         }

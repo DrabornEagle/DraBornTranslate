@@ -24,6 +24,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.sin
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -71,6 +72,7 @@ class LiveSpeechPlaybackTest {
             assertFalse(subtitle.fromArchive)
             assertTrue("${mode.title}: ${subtitle.turkish}",
                 subtitle.turkish.contains("sarı", ignoreCase = true) && subtitle.turkish.contains("lamba", ignoreCase = true))
+            assertEquals(translateThroughCamera(line.english), subtitle.turkish)
         }
     }
 
@@ -83,7 +85,9 @@ class LiveSpeechPlaybackTest {
         val complete = CountDownLatch(1)
         var update: AudioTranslationUpdate? = null
         val engine = GameTranslatorEngine(context, mode.profile)
-        val session = AudioTranslationSession(SystemClock::elapsedRealtime, engine::translateSpeech) {
+        val session = AudioTranslationSession(SystemClock::elapsedRealtime, { input, current, done ->
+            engine.translateCaption(input, current, done, inferredPunctuation = true)
+        }) {
             if (it.subtitle != null || it.failed != null) {
                 update = it
                 complete.countDown()
@@ -100,6 +104,22 @@ class LiveSpeechPlaybackTest {
             return requireNotNull(update?.subtitle) { "${mode.title} could not translate $english" }
         } finally {
             instrumentation.runOnMainSync { session.reset() }
+            engine.close()
+        }
+    }
+
+    private fun translateThroughCamera(english: String): String? {
+        val complete = CountDownLatch(1)
+        val engine = GameTranslatorEngine(context, GameReadingProfile.GTA_6)
+        var translation: String? = null
+        try {
+            engine.translateCaption(TranslationInput(english), { true }, { result ->
+                translation = result.text
+                complete.countDown()
+            })
+            assertTrue("Camera pipeline did not translate $english", complete.await(20, TimeUnit.SECONDS))
+            return translation
+        } finally {
             engine.close()
         }
     }

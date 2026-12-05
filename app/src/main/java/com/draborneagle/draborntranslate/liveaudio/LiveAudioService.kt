@@ -20,6 +20,7 @@ import android.util.Log
 import com.draborneagle.draborntranslate.GameTranslatorEngine
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class LiveAudioService : Service() {
     private val workers = Executors.newFixedThreadPool(2)
@@ -117,14 +118,20 @@ private class PortalVoiceRun(
     private val fail: (String) -> Unit,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
+    private val lastDecodedEnd = AtomicLong(Long.MIN_VALUE)
+    @Volatile private var captureEpoch = Long.MIN_VALUE
+    private val verifier = LiveSpeechVerifier(context)
     private val translator = GameTranslatorEngine(context, engine.profile)
-    private val translation = AudioTranslationSession(SystemClock::elapsedRealtime, translator::translateSpeech) { update ->
+    private val translation = AudioTranslationSession(SystemClock::elapsedRealtime, { input, current, done ->
+        translator.translateCaption(input, current, done, inferredPunctuation = true)
+    }) { update ->
         LiveAudioSession.update { state ->
             state.copy(mission = update.mission, subtitle = update.subtitle ?: state.subtitle,
                 pending = update.pending, failed = update.failed)
         }
     }
     private val microphone = LiveMicrophone(context) { source, message ->
+        if (source == null) captureEpoch = Long.MIN_VALUE
         post {
             if (source == null) {
                 if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -137,6 +144,13 @@ private class PortalVoiceRun(
             } else {
                 LiveAudioSession.update { it.copy(stage = AudioStage.LISTENING, issue = null) }
             }
+        }
+    }
+
+    private fun verify(phrase: SpeechReview) {
+        fun current() = !closed.get() && captureEpoch == phrase.epoch && lastDecodedEnd.get() < phrase.line.endMs
+        verifier.verify(phrase, ::current) { confirmed ->
+            post { if (current()) translation.heard(confirmed) }
         }
     }
 
@@ -157,7 +171,8 @@ private class PortalVoiceRun(
         try {
             if (closed.get()) return
             translator.prepare {}
-            val recognizer = PortalSpeechRecognizer(context, engine == AudioEngine.GTA) { phrase ->
+            val recognizer = PortalSpeechRecognizer(context, engine == AudioEngine.GTA, ::verify) { phrase ->
+                lastDecodedEnd.set(phrase.endMs)
                 post { translation.heard(phrase) }
             }
             recognizer.use {
@@ -174,6 +189,7 @@ private class PortalVoiceRun(
                         renewAt = now + WAKE_MS - 30_000L
                     }
                     val frame = microphone.next() ?: continue
+                    captureEpoch = frame.epoch
                     val meter = it.push(frame)
                     if (now - lastMeter >= 64L) {
                         lastMeter = now
@@ -206,6 +222,7 @@ private class PortalVoiceRun(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         microphone.close()
+        verifier.close()
         translation.reset()
         translator.close()
     }

@@ -74,7 +74,8 @@ internal class AudioTranslationSession(
     var missions: MissionSpeech? = null
     private var last: SpokenLine? = null
     private var translating = false
-    private var waiting: Cue? = null
+    private var skippedLast = false
+    @Volatile private var waiting: Cue? = null
     @Volatile private var request = 0L
 
     fun heard(phrase: SpokenLine) {
@@ -96,15 +97,21 @@ internal class AudioTranslationSession(
     private fun submit(cue: Cue) {
         val token = ++request
         val phrase = cue.phrase
+        val canSkip = !skippedLast
+        fun superseded() = canSkip && waiting != null && now() - phrase.endMs >= CATCH_UP_MS
         translating = true
         render(AudioTranslationUpdate(missions?.active(now()), pending = phrase.english))
-        translate(TranslationInput(phrase.english, previousSubtitle = cue.previousSubtitle), { request == token }) { result ->
+        translate(TranslationInput(phrase.english, previousSubtitle = cue.previousSubtitle),
+            { request == token && !superseded() }) { result ->
             if (request != token) return@translate
             translating = false
             val next = waiting
+            skippedLast = superseded()
             waiting = null
-            if (!result.text.isNullOrBlank()) display(phrase, result.text, fromArchive = false)
-            else if (next == null) render(AudioTranslationUpdate(missions?.active(now()), failed = phrase.english))
+            if (!skippedLast) {
+                if (!result.text.isNullOrBlank()) display(phrase, result.text, fromArchive = result.fromPack)
+                else if (next == null) render(AudioTranslationUpdate(missions?.active(now()), failed = phrase.english))
+            }
             next?.let(::submit)
         }
     }
@@ -118,6 +125,7 @@ internal class AudioTranslationSession(
         request++
         waiting = null
         translating = false
+        skippedLast = false
     }
 
     fun reset() {
@@ -126,6 +134,7 @@ internal class AudioTranslationSession(
     }
 
     private companion object {
-        const val CONTEXT_MS = 7_500L
+        const val CONTEXT_MS = 6_500L
+        const val CATCH_UP_MS = 1_800L
     }
 }

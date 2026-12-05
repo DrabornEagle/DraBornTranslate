@@ -26,6 +26,11 @@ internal object LiveLanguage {
     private val effects = setOf("music", "applause", "laughter", "inaudible", "foreign language", "silence",
         "background music", "upbeat music", "no audio", "sound effects")
     private val plainTokens = Regex("\\s+")
+    private val undecoded = Regex("""<unk>|\[unk\]|\[inaudible\]|\uFFFD""", RegexOption.IGNORE_CASE)
+    private val conflictingDeterminers = Regex(
+        """\b(?:a|an) (?:all|any|the|this|these|those|my|your|our|their|his|her|its)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun key(text: String): String = PackKey.canon(text.replace(apostrophes, "'")).split(' ').filter(String::isNotEmpty)
         .joinToString(" ")
@@ -62,6 +67,20 @@ internal object LiveLanguage {
             namesByKey[match.value.lowercase(Locale.US).replace("'", "").replace(" ", "")] ?: match.value
         }
         return repairContractions(named).replaceFirstChar { it.titlecase(Locale.US) }
+    }
+
+    fun needsSpeechReview(text: String) = undecoded.containsMatchIn(text) || conflictingDeterminers.containsMatchIn(text)
+
+    fun corroboratedSpeech(streaming: String, checked: String): String? {
+        val candidate = clean(checked)?.takeUnless(::needsSpeechReview) ?: return null
+        val heard = matchingKey(streaming)
+        val verified = matchingKey(candidate)
+        if (heard == verified) return candidate
+        // Keep an independent decode only when it still describes the same utterance.
+        val words = heard.split(' ').filter { it.length >= 3 }.toSet()
+        val revised = verified.split(' ').filter { it.length >= 3 }.toSet()
+        val shared = words.intersect(revised).size
+        return candidate.takeIf { shared >= 2 && shared * 2 >= maxOf(words.size, revised.size) }
     }
 
     fun tokenKeys(canon: String): IntArray = canon.split(' ').filter(String::isNotEmpty).map { word ->
