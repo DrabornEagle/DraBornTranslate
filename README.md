@@ -82,7 +82,3 @@ v0.7.24, yayımlanan v0.7.21’in 204 görevlik kataloğunu, konuşma arşivini,
 1. [DraBornTranslate v0.7.33 imzalı APK’yı indir](https://github.com/DrabornEagle/DraBornTranslate/releases/download/v0.7.33/DraBornTranslate-v0.7.33-Android-arm64.apk).
 2. APK’yı Android telefonunda aç. Önceki v5 serisi kurulumunun üzerine yükleyebilirsin.
 3. Portal ekranını kamerayla okumak için **Canlı Kamera Çevirisi** seçeneğini aç. [PS5, Portal ve Remote Play kurulum adımları](docs/KURULUM.md).
-
-## Derleme ve kaynaklar
-
-[Android derlemesi](https://github.com/DrabornEagle/DraBornTranslate/actions/workflows/android.yml) · [İmzalanabilir APK derleme adımları](releases/v0.7.24/README.md#imzalanabilir-apk-derlemesi) · [Çeviri bileşeni eşitleme](https://github.com/DrabornEagle/DraBornTranslate/actions/workflows/translation-sync.yml)
