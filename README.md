@@ -42,15 +42,15 @@ PS App’te telefona indirdiğin klipler **Yakalamalar → Klipler** bölümünd
 
 GTA 6 canlı altyazı paketi ilk altyazıdan itibaren önceliklidir. Aynı repliğin bozuk okunan bir karesi pakette bulunamadığında ekrandaki doğru çeviri korunur.
 
-**Capiche · Türkçe dublaj** GTA 6 profilinden ve konsol ayarlarından açılır. Konsolun ham oyun görüntüsü aynı ağdaki bilgisayarda bir tarayıcı penceresine aktarılabilir. Dublajı Capiche’nin masaüstü sayfası yürütür. Duraklatma menüsündeki sol liste oyuna dönünce ilk yeni okumada kapanır. [Capiche kurulum adımları](docs/KURULUM.md#capiche-ile-t%C3%BCrk%C3%A7e-dublaj)
+**Capiche · Türkçe dublaj** GTA 6 profilinden ve konsol ayarlarından açılır. Konsolun ham oyun görüntüsü aynı ağdaki bilgisayarda bir tarayıcı penceresine aktarılabilir. Dublajı Capiche’nin masaüstü sayfası yürütür. Duraklatma menüsündeki sol liste oyuna dönünce ilk yeni okumada kapanır.
 
 ## GTA 6 Görev Ara/Oku
 
-v0.7.24, yayımlanan v0.7.21’in 204 görevlik kataloğunu, konuşma arşivini, görev simgelerini ve bölüm filtrelerini kullanır. Görev Ara/Oku, görevleri Türkçe ve İngilizce ad, harita başlığı ve teknik kodla bulur. **Meet Raul’s Crew** araması **Credit Check** görevini açar.
+Görev Ara/Oku, görevleri Türkçe ve İngilizce ad, harita başlığı ve teknik kodla bulur. **Meet Raul’s Crew** araması **Credit Check** görevini açar.
 
-**Görev Metinleri → Konuşmalar**, kayıtlarla eşleştirilen sahneleri görev akışıyla gösterir. Sahne türü, karakter adı ve sahne görselleri ilgili metnin yanında yer alır. **Sahnelere göre** ve **Hızlı Oku** aynı sırayı kullanır. **Daha Fazla Oku** sıradaki replikleri açar. Görev Detayı başlığının sağındaki ok sayfanın başına döner. [Görev akışı kaynakları](releases/v0.7.13/README.md)
+**Görev Metinleri → Konuşmalar**, kayıtlarla eşleştirilen sahneleri görev akışıyla gösterir. Sahne türü, karakter adı ve sahne görselleri ilgili metnin yanında yer alır. **Sahnelere göre** ve **Hızlı Oku** aynı sırayı kullanır. **Daha Fazla Oku** sıradaki replikleri açar. Görev Detayı başlığının sağındaki ok sayfanın başına döner.
 
-## Uygulamadan · v0.5.5
+## Güncel Uygulamadan ·
 
 <table>
   <tr>
