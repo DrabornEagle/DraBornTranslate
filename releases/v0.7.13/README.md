@@ -28,8 +28,3 @@ Paket kimliği `com.draborneagle.draborntranslate.v5`, Android sürüm kodu 31 v
 `scene-plan.json` derleme girdisidir. `rebuild_gaps.py`, önceki arşivi `d_*.json` ve `dialogue-index.json` oyun metni dizinleriyle karşılaştırır. Görevin kendi numaralı replik blokları ve kayıtlarla kontrol edilen sahneler akışa yerleştirilir. Türkçe metinler, mevcut arşivden ve Türkçe dil paketindeki altyazı anahtarlarından gelir. `reviewed-scenes.json` elle eşleştirilen sahnelerin rehberlerini ve karşılık gelen oyun karelerini içerir. `compile_mission_icons.py` önceki APK’daki simgeleri görevlerle eşler.
 
 `verify_dialogue.py` sınıfları ve iki görev arşivini doğrudan APK’dan çıkarır. Aramayı, konuşmacıları, sahne sırasını, görselleri, simge eşleşmelerini ve Android kitaplıklarının bütünlüğünü kontrol eder. JVM’de çalışan bir org.json JAR’ı gerekir.
-
-- [GTA VI Explorer](https://six.mics.dev/dialogue)
-- [GTA 6 İngilizce metin dizini](https://github.com/psviethoa/gta6-text-en)
-- [GameTranslator v1.9.3](https://gitlab.com/sefflex/GameTranslator/-/releases/v1.9.3)
-- [GTA 6 harita simgeleri ve renkleri](https://www.gtabites.com/guides/gta-6-icons-explained)
